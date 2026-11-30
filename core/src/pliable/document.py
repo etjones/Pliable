@@ -46,7 +46,7 @@ class Document:
         self.other_objects: dict = {}  # object types of a project file this release does not know, kept for saving again
 
     @classmethod
-    def from_states(cls, shapes: list[TopoDS_Shape], ids: list[int], index: int, name: str, bodies: list[BodyState] | None = None, sketches: list[list[dict]] | None = None, sketch_next: int | None = None, other: dict | None = None, datums: list[list[dict]] | None = None, datum_next: int | None = None, mirrors: list | None = None) -> "Document":
+    def from_states(cls, shapes: list[TopoDS_Shape], ids: list[int], index: int, name: str, bodies: list[BodyState] | None = None, sketches: list[list[dict]] | None = None, sketch_next: int | None = None, other: dict | None = None, datums: list[list[dict]] | None = None, datum_next: int | None = None, mirrors: list | None = None, kept: list[list[dict]] | None = None, kept_next: int | None = None) -> "Document":
         """Rebuild a document from autosaved states (oldest first)."""
         document = cls(shapes[0], name)
         document.other_objects = copy.deepcopy(other or {})
@@ -67,7 +67,9 @@ class Document:
         else:
             document._datums = [[] for _ in shapes]
         document._mirrors = list(mirrors) if mirrors is not None and len(mirrors) == len(shapes) else [None for _ in shapes]
-        document._kept = [[] for _ in shapes]
+        document._kept = copy.deepcopy(kept) if kept is not None and len(kept) == len(shapes) else [[] for _ in shapes]
+        used = max((e["id"] for state in document._kept for e in state), default=0)
+        document._kept_next = max(int(kept_next or 1), used + 1)
         used = max((e["id"] for state in document._datums for e in state), default=0)
         document._datum_next = max(int(datum_next or 1), used + 1)
         return document
@@ -161,7 +163,7 @@ class Document:
     def project_of(self, state_id: int) -> Project:
         """One state as a project (shape, bodies, sketches); the snapshot is safe to pack on another thread."""
         i = self._ids.index(state_id)
-        return Project(self._history[i].shape, self._history[i].bodies, self.name, copy.deepcopy(self._sketches[i]), self._sketch_next, copy.deepcopy(self._datums[i]), self._datum_next, copy.deepcopy(self._mirrors[i]), copy.deepcopy(self.other_objects))
+        return Project(self._history[i].shape, self._history[i].bodies, self.name, copy.deepcopy(self._sketches[i]), self._sketch_next, copy.deepcopy(self._datums[i]), self._datum_next, copy.deepcopy(self._mirrors[i]), copy.deepcopy(self.other_objects), copy.deepcopy(self._kept[i]), self._kept_next)
 
     def to_project(self) -> Project:
         return self.project_of(self._ids[self._index])
@@ -176,6 +178,8 @@ class Document:
         document.other_objects = copy.deepcopy(project.other)
         document._datums = [copy.deepcopy(project.datums)]
         document._mirrors = [copy.deepcopy(project.mirror)]
+        document._kept = [copy.deepcopy(project.kept)]
+        document._kept_next = max(project.kept_next, max((e["id"] for e in project.kept), default=0) + 1)
         document._datum_next = max(project.datum_next, max((e["id"] for e in project.datums), default=0) + 1)
         return document
 

@@ -6,6 +6,7 @@ import zipfile
 import pytest
 
 from pliable import projectfile
+from pliable.ops import OperationError, planar_normal
 from pliable.autosave import Autosaver
 from pliable.server import RequestError, Session
 
@@ -107,3 +108,82 @@ def test_a_refused_project_file_shows_in_the_diagnostics():
     report = session.handle({"type": "diagnostics"})["report"]
     assert report["lastTool"]["tool"] == "open_project" and not report["lastTool"]["ok"]
     assert "not a Pliable project file" in report["lastTool"]["error"]
+
+
+def x_face(session: Session, sign: int) -> int:
+    return next(i for i, f in session.document.current.faces() if planar_normal(f) is not None and planar_normal(f).X() * sign > 0.5)
+
+
+def keep_width(session: Session) -> None:
+    session.handle({"type": "kept_add", "selection": {"faces": [x_face(session, -1), x_face(session, 1)]}})
+
+
+def assert_width_is_held(session: Session) -> None:
+    with pytest.raises(OperationError, match="is kept"):
+        session.handle({"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(session, 1)]}, "params": {"distance": 5}})
+
+
+def test_save_then_open_round_trips_kept_dimensions_and_they_still_hold():
+    session = built_session()
+    keep_width(session)
+    before = session.document.kept_list()
+    saved = session.handle({"type": "save_project"})
+    other = Session()
+    h = header(other.handle({"type": "open_project", "data": saved["data"]}))
+    assert other.document.kept_list() == before
+    assert h["kept"][0]["intact"] and h["kept"][0]["value"] == pytest.approx(40)
+    assert_width_is_held(other)
+    # kept dimension ids stay unique after the load
+    assert other.document.new_kept_id() == before[0]["id"] + 1
+
+
+def rewritten(data: bytes, change) -> bytes:
+    """The project file with `change` applied to its manifest."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(out, "w") as w:
+        manifest = json.loads(z.read("project.json"))
+        change(manifest)
+        w.writestr("project.json", json.dumps(manifest))
+        w.writestr("model.brep", z.read("model.brep"))
+    return out.getvalue()
+
+
+def test_a_file_saved_before_kept_dimensions_existed_opens_with_none():
+    def strip(manifest: dict) -> None:
+        del manifest["objects"]["kept_dimensions"], manifest["objects"]["kept_dimension_next"]
+
+    old = rewritten(base64.b64decode(built_session().handle({"type": "save_project"})["data"]), strip)
+    other = Session()
+    other.handle({"type": "open_project", "data": base64.b64encode(old).decode()})
+    assert other.document.kept_list() == [] and other.document.new_kept_id() == 1
+
+
+def test_a_damaged_kept_dimension_refuses_the_file():
+    session = built_session()
+    keep_width(session)
+
+    def damage(manifest: dict) -> None:
+        del manifest["objects"]["kept_dimensions"][0]["ends"][1]
+
+    bad = rewritten(base64.b64decode(session.handle({"type": "save_project"})["data"]), damage)
+    with pytest.raises(RequestError, match="damaged"):
+        Session().handle({"type": "open_project", "data": base64.b64encode(bad).decode()})
+
+
+def test_autosave_brings_back_kept_dimensions_on_every_undo_step(tmp_path):
+    saver = Autosaver(tmp_path)
+    session = Session(saver)
+    session.handle({"type": "open_demo", "name": "block"})
+    keep_width(session)
+    session.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
+    before = session.document.kept_list()
+    saver.flush()
+    die(saver)  # the core is killed
+    restarted = Session(Autosaver(tmp_path))
+    restarted.handle({"type": "restore_session"})
+    assert restarted.document.kept_list() == before
+    assert_width_is_held(restarted)
+    restarted.handle({"type": "undo"})
+    assert sorted(end["origin"][0] for end in restarted.document.kept_list()[0]["ends"]) == pytest.approx([-20, 20])
+    restarted.handle({"type": "undo"})
+    assert restarted.document.kept_list() == []

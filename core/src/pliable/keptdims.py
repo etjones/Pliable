@@ -11,6 +11,8 @@ plane does not change until that face itself is moved. After a tool has run, `en
 result. A change that moves one end alone, or removes one, is refused; faces that move together (a stretch of both,
 a whole-body move) keep the dimension, and its planes go with them. Nothing here drops a kept dimension.
 
+The dicts are written to project and autosave files as they are (`from_json` checks them when a file is read).
+
 Prototype limits: planes are matched across the whole model (not per body), and only tool runs are checked (deleting
 a body is not).
 """
@@ -46,6 +48,25 @@ def _added(a, b) -> list[float]:
 
 def _same_vector(a, b) -> bool:
     return all(abs(x - y) < TOLERANCE for x, y in zip(a, b))
+
+
+def _vector(value) -> list[float]:
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError("a kept dimension needs three numbers for a point or a direction")
+    return [float(v) for v in value]
+
+
+def from_json(data) -> list[dict]:
+    """The kept dimensions read from a file, checked; raises ValueError, KeyError or TypeError when they are damaged."""
+    kept = []
+    for entry in data or []:
+        ends = [{"origin": _vector(end["origin"]), "normal": _vector(end["normal"])} for end in entry["ends"]]
+        if len(ends) != 2:
+            raise ValueError("a kept dimension has two ends")
+        kept.append({"id": int(entry["id"]), "value": float(entry["value"]), "anchor": _vector(entry["anchor"]), "ends": ends})
+    if len({entry["id"] for entry in kept}) != len(kept):
+        raise ValueError("two kept dimensions share an id")
+    return kept
 
 
 def end_of(face) -> dict:
