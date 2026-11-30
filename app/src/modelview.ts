@@ -27,8 +27,8 @@ export interface ModelViewDeps {
   onDatums(list: DatumPlane[], mirror: MirrorMode | null): void;
   setChosenSketch(id: number | null): void;
   setSelection(sels: Sel[]): void;
-  /** Called with every mesh shown (a preview too): the kept dimensions on it and the ones that moved another face. */
-  onKept(kept: KeptEntry[], driving: number[], preview: boolean): void;
+  /** Called with every mesh shown (a preview too): the kept dimensions on it. */
+  onKept(kept: KeptEntry[]): void;
   /** Called whenever the undo state or the open sketch may have changed. */
   onHistoryChange(): void;
 }
@@ -58,7 +58,7 @@ export function createModelView(d: ModelViewDeps) {
     viewport.setGhosted(bodyView.ghost);
     viewport.subtractGhost.set(mesh.header.preview ? (mesh.ghost ?? null) : null); // the red subtract volume only during a preview
     if (mesh.header.preview && mesh.header.notice) status.textContent = mesh.header.notice; // a preview that changes nothing says why
-    d.onKept(mesh.header.kept ?? [], mesh.header.keptDriving ?? [], !!mesh.header.preview);
+    d.onKept(mesh.header.kept ?? []);
     if (!mesh.header.preview) {
       d.bodyList.setBodies(bodiesOf(mesh), bodyView.hidden, bodyView.ghost, bodyView.focus?.body ?? null);
       d.onSketches(mesh.header.sketches ?? []);

@@ -36,7 +36,7 @@ export interface SelectionDeps {
   pickRow(row: RowRef | null): void;
   refreshSelectionHandles(): Promise<void>;
   logOnce(kind: string, e: unknown): void;
-  /** The measured dimensions as they are drawn: the ones that can be kept get their right-click menu. */
+  /** The measured dimensions as they are drawn: the ones that can be kept get their lock. */
   decorateMeasured(dims: Dimension[]): Dimension[];
   /** The selection and the core's answers about it are in place: a tool waiting for a selection may start. */
   selectionSettled(): void;

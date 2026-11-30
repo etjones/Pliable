@@ -56,6 +56,8 @@ export interface Dimension {
   selected?: boolean;
   /** The id of the kept dimension this one shows (3D dimensions only). */
   kept?: number | null;
+  /** A lock drawn before the value: open on a dimension that can be kept, closed on a kept one; a click on it runs `toggle`. */
+  lock?: { closed: boolean; toggle: () => void };
   select?: (e: MouseEvent) => void;
   menu?: (e: MouseEvent) => void;
 }
@@ -133,7 +135,7 @@ export class DimensionOverlay {
     const cam = this.camera();
     cam.updateMatrixWorld();
     // The pointer only matters to labels that dodge it; the interactive ones (editable or explained) stay put under it.
-    const dodging = this.dims.some((d) => !d.edit && !d.editNote && !d.activate && !d.drag && !d.select);
+    const dodging = this.dims.some((d) => !d.edit && !d.editNote && !d.activate && !d.drag && !d.select && !d.lock);
     const state = [...cam.matrixWorld.elements, ...(cam as THREE.PerspectiveCamera).projectionMatrix.elements, rect.width, rect.height, dodging ? this.pointer?.x : 0, dodging ? this.pointer?.y : 0, this.editing].join(",");
     if (state === this.drawn) return; // nothing moved: rebuilding the SVG every frame made it flicker
     this.drawn = state;

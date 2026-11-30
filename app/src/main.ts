@@ -655,11 +655,11 @@ const { show, syncHistoryButtons, setCommitted } = createModelView({
   onSketches: (list) => onSketches(list),
   onDatums: (list, mirror) => onDatums(list, mirror),
   setChosenSketch, setSelection,
-  onKept: (kept, driving, preview) => keptDims.onKept(kept, driving, preview),
+  onKept: (kept) => keptDims.onKept(kept),
   onHistoryChange: () => syncTitle(),
 });
 const keptDims = createKeptDims({
-  overlay: dimensionOverlay, status,
+  overlay: dimensionOverlay,
   request: (kind, args) => keptRequest(kind, args),
   selection: () => selectionPayload(app.currentSels),
   hidden: () => sketch.active,

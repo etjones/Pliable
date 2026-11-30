@@ -1,12 +1,17 @@
-"""Kept dimensions: a distance between two flat faces is held through edits, or the edit is refused."""
+"""Kept dimensions: a change that would alter the kept distance between two flat faces is refused; others go through."""
 
 import pytest
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.GeomAbs import GeomAbs_Cylinder
+from OCP.gp import gp_Trsf, gp_Vec
 
-from pliable.ops import OperationError, planar_normal
+from pliable import keptdims
+from pliable.ops import OperationError, OpResult, planar_normal
 from pliable.protocol import decode_binary
 from pliable.server import RequestError, Session
+from pliable.tools import Selection
+from pliable.topology import Topology
 from pliable.volume import volume_of
 
 BLOCK_VOLUME = 40 * 30 * 20
@@ -46,35 +51,41 @@ def test_keeping_the_width_records_its_value_and_where_to_draw_it(block: Session
     assert abs(kept["points"][0][0] - kept["points"][1][0]) == pytest.approx(40)
 
 
-def test_pushing_one_end_moves_the_other_so_the_width_holds(block: Session) -> None:
-    kept = keep_width(block)
-    header = push(block, x_face(block, 1), 5)
-    assert x_planes(block) == [-15, 25]
-    assert volume_of(block.document.current.shape) == pytest.approx(BLOCK_VOLUME)
-    assert header["keptDriving"] == [kept["id"]]
-    assert header["kept"][0]["value"] == pytest.approx(40)
-    assert header["selection"]["faces"] == [x_face(block, 1)]
+def refused(s: Session, request: dict) -> str:
+    """The message of the refusal; the model and the kept dimensions must be as they were."""
+    before = (x_planes(s), volume_of(s.document.current.shape), s.document.kept_list())
+    with pytest.raises(OperationError, match="is kept") as error:
+        s.handle(request)
+    assert (x_planes(s), volume_of(s.document.current.shape), s.document.kept_list()) == before
+    return str(error.value)
 
 
-def test_a_preview_shows_the_follow_without_changing_the_model(block: Session) -> None:
+def test_pushing_an_end_of_a_kept_dimension_is_refused(block: Session) -> None:
     keep_width(block)
-    header = push(block, x_face(block, 1), 5, commit=False)
-    assert sorted(p[0] for p in header["kept"][0]["points"]) == pytest.approx([-15, 25])
-    assert x_planes(block) == [-20, 20]
+    for sign, distance in ((1, 5), (-1, -3)):
+        message = refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, sign)]}, "params": {"distance": distance}})
+        assert "40" in message and "move one of its faces" in message
 
 
-def test_pushing_the_other_end_holds_the_width_too(block: Session) -> None:
+def test_a_preview_of_such_a_push_is_refused_too(block: Session) -> None:
     keep_width(block)
-    push(block, x_face(block, -1), -3)
-    assert x_planes(block) == [-17, 23]
+    refused(block, {"type": "tool_preview", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 5}})
+
+
+def test_a_preview_of_an_allowed_change_lists_the_kept_dimension(block: Session) -> None:
+    keep_width(block)
+    top = next(i for i, f in block.document.current.faces() if planar_normal(f) is not None and planar_normal(f).Z() > 0.5)
+    header = push(block, top, 5, commit=False)
+    assert header["kept"][0]["intact"]
+    assert sorted(p[0] for p in header["kept"][0]["points"]) == pytest.approx([-20, 20])
 
 
 def test_a_face_that_is_not_an_end_extends_as_before(block: Session) -> None:
     keep_width(block)
     top = next(i for i, f in block.document.current.faces() if planar_normal(f) is not None and planar_normal(f).Z() > 0.5)
-    header = push(block, top, 5)
+    push(block, top, 5)
     assert volume_of(block.document.current.shape) == pytest.approx(40 * 30 * 25)
-    assert "keptDriving" not in header
+    assert block.document.kept_list()[0]["value"] == pytest.approx(40)
 
 
 def test_adding_onto_a_kept_end_leaves_both_ends_in_place(block: Session) -> None:
@@ -91,16 +102,14 @@ def test_typing_a_value_into_a_kept_dimension_changes_it(block: Session) -> None
     block.handle({"type": "dimension_edit", "selection": {"faces": [x_face(block, -1), x_face(block, 1)]}, "dimension": "face_distance", "value": 50, "commit": True})
     assert x_planes(block)[1] - x_planes(block)[0] == pytest.approx(50)
     assert block.document.kept_list()[0]["value"] == pytest.approx(50)
-    push(block, x_face(block, 1), 2)
-    assert x_planes(block)[1] - x_planes(block)[0] == pytest.approx(50)
+    assert "50" in refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 2}})
 
 
 def test_undo_and_redo_carry_the_kept_dimension(block: Session) -> None:
     keep_width(block)
-    push(block, x_face(block, 1), 5)
+    block.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
     block.handle({"type": "undo"})
-    assert x_planes(block) == [-20, 20]
-    assert block.document.kept_list()[0]["ends"][1]["origin"][0] == pytest.approx(20)
+    assert sorted(end["origin"][0] for end in block.document.kept_list()[0]["ends"]) == pytest.approx([-20, 20])
     block.handle({"type": "undo"})
     assert block.document.kept_list() == []
     block.handle({"type": "redo"})
@@ -109,6 +118,7 @@ def test_undo_and_redo_carry_the_kept_dimension(block: Session) -> None:
 
 def test_a_released_dimension_no_longer_acts(block: Session) -> None:
     kept = keep_width(block)
+    refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 5}})
     block.handle({"type": "kept_release", "id": kept["id"]})
     push(block, x_face(block, 1), 5)
     assert x_planes(block) == [-20, 25]
@@ -124,23 +134,54 @@ def test_an_edge_length_is_kept_as_the_distance_between_its_end_faces(block: Ses
     ends = [curve.Value(p) for p in (curve.FirstParameter(), curve.LastParameter())]
     drawn = [c for point in sorted([start, end]) for c in point]
     assert drawn == pytest.approx([c for point in sorted([p.X(), p.Y(), p.Z()] for p in ends) for c in point])  # drawn along the edge it was kept on
-    header = push(block, x_face(block, 1), 5)
-    assert x_planes(block) == [-15, 25]
-    assert sorted(p[0] for p in header["kept"][0]["points"]) == pytest.approx([-15, 25])
+    refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 5}})
 
 
-def test_two_kept_dimensions_that_share_a_face_both_hold(block: Session) -> None:
+def rib_x_faces(s: Session) -> list[int]:
+    """The two X faces of a 10 mm cube joined onto the top of the block."""
+    return [i for i, f in s.document.current.faces() if planar_normal(f) is not None and abs(planar_normal(f).X()) > 0.5 and abs(abs(BRepAdaptor_Surface(f).Plane().Location().X()) - 20) > 1]
+
+
+@pytest.fixture
+def ribbed(block: Session) -> Session:
+    """The block with a 10 mm cube joined onto its top, the cube's width along X kept."""
+    block.handle({"type": "tool_commit", "tool": "add_box", "selection": {}, "params": {"width": 10, "depth": 10, "height": 10, "x": 0, "y": 0, "z": 15, "new_body": 1}})
+    block.handle({"type": "tool_commit", "tool": "body_boolean", "selection": {"bodies": [b.id for b in block.document.current.bodies.bodies]}, "params": {"mode": 0}})
+    assert len(block.document.current.bodies.bodies) == 1
+    assert len(rib_x_faces(block)) == 2
+    block.handle({"type": "kept_add", "selection": {"faces": rib_x_faces(block)}})
+    assert block.document.kept_list()[0]["value"] == pytest.approx(10)
+    return block
+
+
+def test_a_stretch_that_moves_one_kept_end_along_the_dimension_is_refused(block: Session) -> None:
     keep_width(block)
-    push(block, x_face(block, 1), 0)  # no change: only makes sure a zero push is harmless
-    block.handle({"type": "tool_commit", "tool": "add_boss", "selection": {"faces": [x_face(block, 1)]}, "params": {"diameter": 8, "height": 6}})
-    cap = next(i for i, f in block.document.current.faces() if planar_normal(f) is not None and planar_normal(f).X() > 0.5 and abs(BRepAdaptor_Surface(f).Plane().Location().X() - 26) < 1e-6)
-    block.handle({"type": "kept_add", "selection": {"faces": [x_face_at(block, 20), cap]}})
-    push(block, cap, 4)
-    assert x_planes(block) == [-16, 24, 30]
+    refused(block, {"type": "tool_commit", "tool": "stretch", "selection": {"faces": [x_face(block, 1)]}, "params": {"dx": 5}})
 
 
-def x_face_at(s: Session, x: float) -> int:
-    return next(i for i, f in s.document.current.faces() if planar_normal(f) is not None and planar_normal(f).X() > 0.5 and abs(BRepAdaptor_Surface(f).Plane().Location().X() - x) < 1e-6)
+def test_a_stretch_across_the_dimension_goes_through(block: Session) -> None:
+    keep_width(block)
+    top = next(i for i, f in block.document.current.faces() if planar_normal(f) is not None and planar_normal(f).Z() > 0.5)
+    block.handle({"type": "tool_commit", "tool": "stretch", "selection": {"faces": [top]}, "params": {"dz": 5}})
+    assert volume_of(block.document.current.shape) == pytest.approx(40 * 30 * 25)
+    assert block.document.kept_list()[0]["value"] == pytest.approx(40)
+
+
+def test_faces_that_move_together_keep_the_dimension_and_take_it_along(block: Session) -> None:
+    """The rule itself, on a result in which both ends moved by the same amount (as a stretch of both would leave them)."""
+    before = block.document.current
+    kept = [keptdims.make(before, Selection(faces=[x_face(block, -1), x_face(block, 1)]), 1)]
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(3, 0, 0))
+    after = Topology(BRepBuilderAPI_Transform(before.shape, shift, True).Shape())
+    held = keptdims.enforce(before, after, OpResult(after.shape, []), kept)
+    assert sorted(end["origin"][0] for end in held[0]["ends"]) == pytest.approx([-17, 23])
+    assert held[0]["value"] == pytest.approx(40)
+    assert keptdims.intact(after, held[0])
+
+
+def test_a_stretch_that_moves_one_end_of_the_rib_is_refused(ribbed: Session) -> None:
+    refused(ribbed, {"type": "tool_commit", "tool": "stretch", "selection": {"faces": rib_x_faces(ribbed)[:1]}, "params": {"dx": 3}})
 
 
 def test_keeping_the_same_dimension_twice_is_refused(block: Session) -> None:
@@ -158,26 +199,12 @@ def test_an_edit_that_tilts_a_kept_end_is_refused_and_nothing_changes(block: Ses
     assert len(block.document.kept_list()) == 1
 
 
-def hole_axis_x(s: Session) -> float:
-    return next(BRepAdaptor_Surface(f).Cylinder().Location().X() for _, f in s.document.current.faces() if BRepAdaptor_Surface(f).GetType() == GeomAbs_Cylinder)
-
-
-def test_a_hole_between_the_ends_stays_where_it_is(block: Session) -> None:
-    top = next(i for i, f in block.document.current.faces() if planar_normal(f) is not None and planar_normal(f).Z() > 0.5)
-    block.handle({"type": "tool_commit", "tool": "add_hole", "selection": {"faces": [top]}, "params": {"diameter": 6}})
-    keep_width(block)
-    push(block, x_face(block, 1), 5)
-    assert x_planes(block) == [-15, 25]
-    assert hole_axis_x(block) == pytest.approx(0)
-
-
 def test_moving_the_whole_body_carries_the_kept_dimension(block: Session) -> None:
     keep_width(block)
     block.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
     assert sorted(end["origin"][0] for end in block.document.kept_list()[0]["ends"]) == pytest.approx([-13, 27])
     assert block.document.kept_list()[0]["anchor"][0] == pytest.approx(-13)
-    push(block, x_face(block, 1), 5)
-    assert x_planes(block) == [-8, 32]
+    assert x_planes(block) == [-13, 27]
 
 
 def test_turning_the_whole_body_turns_the_kept_dimension(block: Session) -> None:
