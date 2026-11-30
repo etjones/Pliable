@@ -1,6 +1,6 @@
 """Session methods for read-only questions about the model: tools on offer, handles, measurements, related faces and edge selections."""
 
-from .. import dimedit, interaction
+from .. import dimedit, interaction, keptdims
 from ..edgesel import edge_loops, edge_ring, outer_loop, face_edges, face_loops, region_boundary, shared_loop, sharp_edges
 from ..hole_selection import classify as classify_hole_selection
 from ..measure import measure, model_info
@@ -44,6 +44,10 @@ class QueryHandlers:
             selection = Selection.from_json(request.get("selection"))
             result = measure(topology, selection, request.get("density"), request.get("densities"))
             dimedit.annotate(topology, selection, result)
+            kept = self._require_document().kept_list()
+            for dim in result["dimensions"] if kept else []:
+                if (dim.get("edit") or {}).get("kind") in ("face_distance", "edge_length"):
+                    dim["kept"] = keptdims.matching(topology, selection, kept)  # the id of the kept dimension this one shows, if any
             return result
         except KeyError as e:
             raise RequestError(e.args[0]) from e

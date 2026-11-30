@@ -1,7 +1,7 @@
 """Kept dimensions: a distance between two flat faces is held through edits, or the edit is refused."""
 
 import pytest
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.GeomAbs import GeomAbs_Cylinder
 
 from pliable.ops import OperationError, planar_normal
@@ -119,8 +119,14 @@ def test_an_edge_length_is_kept_as_the_distance_between_its_end_faces(block: Ses
     edge = next(i for i, e in t.edges() if all(abs(planar_normal(f).X()) < 0.5 for f in t.edge_faces(e)))
     header = decode_binary(block.handle({"type": "kept_add", "selection": {"edges": [edge]}}))[0]
     assert header["kept"][0]["value"] == pytest.approx(40)
-    push(block, x_face(block, 1), 5)
+    start, end = header["kept"][0]["points"]
+    curve = BRepAdaptor_Curve(t.edge(edge))
+    ends = [curve.Value(p) for p in (curve.FirstParameter(), curve.LastParameter())]
+    drawn = [c for point in sorted([start, end]) for c in point]
+    assert drawn == pytest.approx([c for point in sorted([p.X(), p.Y(), p.Z()] for p in ends) for c in point])  # drawn along the edge it was kept on
+    header = push(block, x_face(block, 1), 5)
     assert x_planes(block) == [-15, 25]
+    assert sorted(p[0] for p in header["kept"][0]["points"]) == pytest.approx([-15, 25])
 
 
 def test_two_kept_dimensions_that_share_a_face_both_hold(block: Session) -> None:
@@ -169,6 +175,7 @@ def test_moving_the_whole_body_carries_the_kept_dimension(block: Session) -> Non
     keep_width(block)
     block.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
     assert sorted(end["origin"][0] for end in block.document.kept_list()[0]["ends"]) == pytest.approx([-13, 27])
+    assert block.document.kept_list()[0]["anchor"][0] == pytest.approx(-13)
     push(block, x_face(block, 1), 5)
     assert x_planes(block) == [-8, 32]
 

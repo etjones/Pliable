@@ -6,7 +6,7 @@ import { hitArea } from "./dimensioninteract.ts";
 import type { Dimension, DimensionOverlay } from "./dimensions.ts";
 
 /** The part of the DimensionOverlay this file uses. */
-export type DimDrawContext = Pick<DimensionOverlay, "activatedAt" | "clash" | "current" | "dims" | "drewLabel" | "editing" | "iconTurn" | "lastTap" | "onActivate" | "pending" | "placed" | "pointer" | "tapDown">;
+export type DimDrawContext = Pick<DimensionOverlay, "activatedAt" | "clash" | "current" | "dims" | "drewLabel" | "editing" | "iconTurn" | "lastTap" | "onActivate" | "pending" | "placed" | "pointer" | "single" | "tapDown">;
 
 /** A tag, tried in its outward place first and then in each alternative until it does not land on another one. */
 export function drawTag(ov: DimDrawContext, d: Dimension, project: (p: number[]) => V, mine: SVGElement[]) {

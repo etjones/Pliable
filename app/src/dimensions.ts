@@ -54,6 +54,8 @@ export interface Dimension {
   /** Tags: other world directions to try, in order, when the outward place is taken by another mark. */
   alternatives?: number[][];
   selected?: boolean;
+  /** The id of the kept dimension this one shows (3D dimensions only). */
+  kept?: number | null;
   select?: (e: MouseEvent) => void;
   menu?: (e: MouseEvent) => void;
 }
@@ -97,11 +99,31 @@ export class DimensionOverlay {
   /** Called when the dimensions are replaced while an inline editor is open (the selection changed under it). */
   onReset: (() => void) | null = null;
 
+  private own: Dimension[] = []; // the dimensions given to `set`; `dims` is these followed by `extra`
+  /** True when `set` was given exactly one dimension: a single click on its text then edits it. */
+  get single(): boolean {
+    return this.own.length === 1;
+  }
+  private extra: Dimension[] = [];
+
   set(dims: Dimension[]) {
     if (this.editing !== null) this.onReset?.();
-    this.dims = dims;
+    this.own = dims;
+    this.join();
+  }
+
+  /** Dimensions drawn after the ones given to `set` and kept when those are replaced (the kept dimensions of the model). */
+  setExtra(extra: Dimension[]) {
+    this.extra = extra;
+    this.join();
+  }
+
+  private join() {
+    const shown = new Set(this.own.map((d) => d.kept)); // a kept dimension the given ones already show is not drawn twice
+    const extra = this.extra.filter((d) => !shown.has(d.kept));
+    this.dims = extra.length ? [...this.own, ...extra] : this.own;
     this.drawn = "";
-    if (dims.length === 0) this.svg.replaceChildren();
+    if (this.dims.length === 0) this.svg.replaceChildren();
   }
 
   /** Redraw for the current camera; called every frame, cheap when there is nothing to show. */

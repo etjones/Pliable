@@ -2,7 +2,9 @@
 
 A kept dimension is a plain dict stored with each document state, so it travels with undo and redo:
 
-    {"id": 3, "value": 40.0, "ends": [{"origin": [x, y, z], "normal": [x, y, z]}, {...}]}
+    {"id": 3, "value": 40.0, "anchor": [x, y, z], "ends": [{"origin": [x, y, z], "normal": [x, y, z]}, {...}]}
+
+`anchor` is where the dimension is drawn from: an end of the edge it was kept on, or the middle of its first face.
 
 Each end is the plane of a flat face with the face's outward normal, not a face id: ids change with every edit, a
 plane does not change until that face itself is moved. After a tool has run, `enforce` finds every end again on the
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from OCP.Bnd import Bnd_Box
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopoDS import TopoDS
@@ -99,10 +101,20 @@ def _end_faces(topology: Topology, selection: Selection) -> list[int]:
     raise OperationError("only the distance between two flat faces, or the length of a straight edge, can be kept")
 
 
+def _anchor(topology: Topology, selection: Selection, first_face: int) -> Vector:
+    """Where a new kept dimension is drawn from: the start of the selected edge, else the middle of its first face."""
+    if selection.edges:
+        curve = BRepAdaptor_Curve(topology.edge(selection.edges[0]))
+        at = curve.Value(curve.FirstParameter())
+        return (at.X(), at.Y(), at.Z())
+    return _centre(topology.face(first_face))
+
+
 def make(topology: Topology, selection: Selection, kept_id: int) -> dict:
     """A kept dimension for the selection at its present value."""
-    ends = [end_of(topology.face(i)) for i in _end_faces(topology, selection)]
-    kept = {"id": kept_id, "value": 0.0, "ends": ends}
+    faces = _end_faces(topology, selection)
+    ends = [end_of(topology.face(i)) for i in faces]
+    kept = {"id": kept_id, "value": 0.0, "anchor": list(_anchor(topology, selection, faces[0])), "ends": ends}
     kept["value"] = distance(kept)
     return kept
 
@@ -139,13 +151,10 @@ def _centre(face) -> Vector:
 def describe(topology: Topology, kept: dict) -> dict:
     """The kept dimension for the page: its id, its value, whether both ends are found, and the two points to draw it between."""
     a, b = kept["ends"]
-    found = faces_on(topology, a)
-    entry = {"id": kept["id"], "value": kept["value"], "intact": bool(found) and bool(faces_on(topology, b))}
-    if found:
-        start = _centre(topology.face(found[0]))
-        gap = _dot([q - p for p, q in zip(start, b["origin"])], a["normal"])
-        entry["points"] = [list(start), _added(start, _scaled(a["normal"], gap))]
-    return entry
+    anchor = kept["anchor"]
+    start = _added(anchor, _scaled(a["normal"], _dot([q - p for p, q in zip(anchor, a["origin"])], a["normal"])))  # the anchor, on the first plane
+    gap = _dot([q - p for p, q in zip(start, b["origin"])], a["normal"])
+    return {"id": kept["id"], "value": kept["value"], "intact": intact(topology, kept), "points": [start, _added(start, _scaled(a["normal"], gap))]}
 
 
 def _transformed(end: dict, trsf: gp_Trsf) -> dict:
@@ -157,7 +166,8 @@ def _transformed(end: dict, trsf: gp_Trsf) -> dict:
 def _carried(after: Topology, kept: dict, moved: dict) -> dict:
     """`kept` after a whole-body move: its ends moved with the body that carries them, when they are found there."""
     for trsf in moved.values():
-        candidate = {**kept, "ends": [_transformed(end, trsf) for end in kept["ends"]]}
+        anchor = gp_Pnt(*kept["anchor"]).Transformed(trsf)
+        candidate = {**kept, "anchor": [anchor.X(), anchor.Y(), anchor.Z()], "ends": [_transformed(end, trsf) for end in kept["ends"]]}
         if intact(after, candidate):
             return candidate
     return kept
@@ -249,6 +259,11 @@ def _moved_end(end: dict, move: Vector) -> dict:
     return {"origin": _added(end["origin"], move), "normal": list(end["normal"])}
 
 
+def _shifted(kept: dict, moves: list[Vector]) -> dict:
+    """`kept` with each end moved by its vector; the anchor goes with the first end."""
+    return {**kept, "anchor": _added(kept["anchor"], moves[0]), "ends": [_moved_end(end, move) for end, move in zip(kept["ends"], moves)]}
+
+
 def _settle(run: _Run, kept: dict, released: bool) -> tuple[dict, bool]:
     """One kept dimension against the present result: `(the dimension with its ends where they are now, whether a face was pushed)`."""
     shifts = [run.shift(end) for end in kept["ends"]]
@@ -256,9 +271,9 @@ def _settle(run: _Run, kept: dict, released: bool) -> tuple[dict, bool]:
         raise OperationError(f"{_label(kept)} is kept, and this change would remove a face it measures; release the dimension first")
     moves = [_scaled(end["normal"], s) for end, s in zip(kept["ends"], shifts)]
     if _same_vector(*moves):
-        return {**kept, "ends": [_moved_end(end, move) for end, move in zip(kept["ends"], moves)]}, False
+        return _shifted(kept, moves), False
     if released:  # the value itself is being set: the ends go where the edit put them
-        changed = {**kept, "ends": [_moved_end(end, move) for end, move in zip(kept["ends"], moves)]}
+        changed = _shifted(kept, moves)
         return {**changed, "value": distance(changed)}, False
     still = [abs(s) < TOLERANCE for s in shifts]
     if not any(still):
@@ -266,7 +281,7 @@ def _settle(run: _Run, kept: dict, released: bool) -> tuple[dict, bool]:
     follower, leader = (0, 1) if still[0] else (1, 0)
     run.push(kept["ends"][follower], moves[leader], _label(kept))
     run.driving.append(kept["id"])
-    return {**kept, "ends": [_moved_end(end, moves[leader]) for end in kept["ends"]]}, True
+    return _shifted(kept, [moves[leader], moves[leader]]), True
 
 
 def _check(topology: Topology, kept: dict) -> None:
