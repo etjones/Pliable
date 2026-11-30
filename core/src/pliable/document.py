@@ -38,6 +38,8 @@ class Document:
         self._datums: list[list[dict]] = [[]]  # datum planes per state: {id, name, plane}; never mutated in place
         self._datum_next = 1  # next datum id; ids are never reused
         self._mirrors: list[dict | None] = [None]  # mirror mode per state: {name, plane} while on, else None
+        self._kept: list[list[dict]] = [[]]  # kept dimensions per state (see keptdims.py); never mutated in place
+        self._kept_next = 1  # next kept dimension id; ids are never reused
         self._next_id = 1
         self._index = 0
         self._serial = next(_DOCUMENTS)
@@ -65,6 +67,7 @@ class Document:
         else:
             document._datums = [[] for _ in shapes]
         document._mirrors = list(mirrors) if mirrors is not None and len(mirrors) == len(shapes) else [None for _ in shapes]
+        document._kept = [[] for _ in shapes]
         used = max((e["id"] for state in document._datums for e in state), default=0)
         document._datum_next = max(int(datum_next or 1), used + 1)
         return document
@@ -117,6 +120,19 @@ class Document:
     def set_mirror(self, mirror: dict | None) -> Topology:
         """Turn mirror mode on (for a plane) or off as an undoable step; the shape is unchanged."""
         return self._push(self.current.shape, self.current.bodies, None, None, mirror, True)
+
+    def kept_list(self) -> list[dict]:
+        """The kept dimensions of the current state (copies)."""
+        return copy.deepcopy(self._kept[self._index])
+
+    def new_kept_id(self) -> int:
+        n = self._kept_next
+        self._kept_next += 1
+        return n
+
+    def set_kept(self, kept: list[dict]) -> Topology:
+        """Record a new state with the same shape and bodies and a changed list of kept dimensions."""
+        return self._push(self.current.shape, self.current.bodies, kept_dims=kept)
 
     def new_datum_id(self) -> int:
         n = self._datum_next
@@ -174,10 +190,10 @@ class Document:
         """A topology for a result that is not committed; its bodies are matched like a commit's, nothing is recorded."""
         return Topology(shape, self._bodies_for(shape, kind, ordered, names, change))
 
-    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None) -> Topology:
+    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, kept: list[dict] | None = None) -> Topology:
         """Add a state for `shape`; the bodies of the current state are carried over to it (see bodies.py).
-        The kept sketches are carried over too unless `sketches` gives the new list."""
-        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches)
+        The kept sketches are carried over too unless `sketches` gives the new list, and the kept dimensions unless `kept` does."""
+        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, kept_dims=kept)
 
     def set_sketches(self, sketches: list[dict]) -> Topology:
         """Record a new state with the same shape and bodies and a changed sketch list."""
@@ -234,7 +250,9 @@ class Document:
         bodies = BodyState(state.bodies + (body_ids.Body(state.next_id, name, material=state.bodies[index].material),), state.next_id + 1, state.counts)
         return self._push(_compound(solids + [twin]), bodies), state.next_id
 
-    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False) -> Topology:
+    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, kept_dims: list[dict] | None = None) -> Topology:
+        del self._kept[self._index + 1 :]
+        self._kept.append(self._kept[self._index] if kept_dims is None else copy.deepcopy(kept_dims))
         kept = self._sketches[self._index] if sketches is None else copy.deepcopy(sketches)
         kept_datums = self._datums[self._index] if datums is None else copy.deepcopy(datums)
         del self._datums[self._index + 1 :]
@@ -256,6 +274,7 @@ class Document:
             del self._sketches[:excess]
             del self._datums[:excess]
             del self._mirrors[:excess]
+            del self._kept[:excess]
             self._index -= excess
         return self.current
 
@@ -265,7 +284,7 @@ class Document:
         if self._index < 2:
             return False
         at = self._index - 1
-        for items in (self._history, self._ids, self._sketches, self._datums, self._mirrors):
+        for items in (self._history, self._ids, self._sketches, self._datums, self._mirrors, self._kept):
             del items[at]
         self._index -= 1
         return True

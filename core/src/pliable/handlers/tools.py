@@ -5,7 +5,7 @@ import time
 from OCP.BRep import BRep_Builder
 from OCP.TopoDS import TopoDS_Compound
 
-from .. import diagnostics, dimedit, interaction, recipes
+from .. import diagnostics, dimedit, interaction, keptdims, recipes
 from ..measure import measure
 from ..mergememo import carry_memo
 from ..mirrormode import mirror_result
@@ -95,7 +95,19 @@ class ToolHandlers:
             tool, selection, params = dimedit.resolve(topology, Selection.from_json(request.get("selection")), str(request.get("dimension")), value, bool(request.get("flip")))
         except (KeyError, TypeError, ValueError) as e:
             raise RequestError(f"Malformed dimension edit: {e!r}") from e
-        return self._run_tool({"tool": tool, "selection": selection, "params": params}, commit=bool(request.get("commit")))
+        released = keptdims.matching(topology, Selection.from_json(request.get("selection")), self._require_document().kept_list())  # a kept dimension takes the typed value
+        return self._run_tool({"tool": tool, "selection": selection, "params": params, "kept_released": released}, commit=bool(request.get("commit")))
+
+    def _hold_kept(self, request: dict, tool, topology, result, commit: bool, change: dict, names) -> keptdims.Outcome:
+        """The tool's result with every kept dimension of the document held on it (see keptdims.py)."""
+        document = self._require_document()
+
+        def topology_of(shape) -> Topology:
+            made = document.preview(shape, tool.body_kind, tool.keeps_body_order, change=change, names=names)
+            made.datums, made.hidden_bodies, made.interact = topology.datums, topology.hidden_bodies, None
+            return made
+
+        return keptdims.enforce(topology, result, document.kept_list(), topology_of, preview=not commit, released=request.get("kept_released"))
 
     def _run_tool(self, request: dict, commit: bool) -> bytes:
         document = self._require_document()
@@ -123,7 +135,9 @@ class ToolHandlers:
         body_kind, ordered = tool.body_kind, tool.keeps_body_order
         change = self._recipe_change(tool, topology, selection, request.get("params") or {}, result)
         names = copy_namer(topology, result) if result.copies else None  # a Copy run: the new bodies are named like Duplicate names them
-        target = document.commit(result.shape, body_kind, ordered, names=names, change=change) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
+        held = self._hold_kept(request, tool, topology, result, commit, change, names) if document.kept_list() else keptdims.Outcome(result, [])
+        result = held.result
+        target = document.commit(result.shape, body_kind, ordered, names=names, change=change, kept=held.kept or None) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
         target.merged = result.merged
         if was_merged:
             carry_memo(topology, target)
@@ -146,6 +160,10 @@ class ToolHandlers:
         interact = interaction.report(tool, topology, request_selection)
         if interact is not None:
             extra["interact"] = interact
+        if held.driving:
+            extra["keptDriving"] = held.driving  # the kept dimensions that moved another face in this run
+        if not commit and held.kept:
+            extra["kept"] = [keptdims.describe(target, entry) for entry in held.kept]  # where they are on the previewed model
         if result.notice:
             extra["notice"] = result.notice  # a plain note for the status line (a subtract that removes nothing, a stretch that made a face free-form)
         if not commit:
