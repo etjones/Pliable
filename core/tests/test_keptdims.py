@@ -119,7 +119,7 @@ def test_undo_and_redo_carry_the_kept_dimension(block: Session) -> None:
 def test_a_released_dimension_no_longer_acts(block: Session) -> None:
     kept = keep_width(block)
     refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 5}})
-    block.handle({"type": "kept_release", "id": kept["id"]})
+    block.handle({"type": "kept_release", "kept_id": kept["id"]})
     push(block, x_face(block, 1), 5)
     assert x_planes(block) == [-20, 25]
 

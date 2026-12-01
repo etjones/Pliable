@@ -13,7 +13,7 @@ class KeptHandlers:
         document = self._require_document()
         entries = document.kept_list()
         if kind == "kept_release":
-            remaining = [e for e in entries if e["id"] != request.get("id")]
+            remaining = [e for e in entries if e["id"] != request.get("kept_id")]
             if len(remaining) == len(entries):
                 raise RequestError("No such kept dimension")
             entries = remaining

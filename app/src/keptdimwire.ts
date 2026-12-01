@@ -14,7 +14,7 @@ export interface KeptDimDeps {
 
 export function createKeptDims(d: KeptDimDeps) {
   const keep = () => d.request("kept_add", { selection: d.selection() });
-  const release = (id: number) => d.request("kept_release", { id });
+  const release = (id: number) => d.request("kept_release", { kept_id: id });
 
   /** Called with every mesh shown: draws the kept dimensions on it. */
   function onKept(kept: KeptEntry[]) {
