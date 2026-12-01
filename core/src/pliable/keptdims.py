@@ -190,16 +190,14 @@ def _new_offsets(before: Topology, faces: list, end: dict) -> set[float]:
     return {round(d, 6) for face in faces if (d := _offset(end, face)) is not None} - old
 
 
-def _traced(before: Topology, after: Topology, tracked: list, end: dict) -> float | None:
-    """How far a missing end moved along its normal: the one new plane among the faces the tool tracked, else among
-    all faces of the result. None when there is no single answer."""
+def _new_planes(before: Topology, after: Topology, tracked: list, end: dict) -> set[float]:
+    """Where a missing end may have gone: the offsets of the new planes among the faces the tool tracked, else among
+    all faces of the result. One offset is the answer; none means the face is gone; several cannot be told apart."""
     for faces in (_faces(tracked), [face for _, face in after.faces()]):
         offsets = _new_offsets(before, faces, end)
-        if len(offsets) == 1:
-            return offsets.pop()
-        if len(offsets) > 1:
-            return None
-    return None
+        if offsets:
+            return offsets
+    return set()
 
 
 def _label(kept: dict) -> str:
@@ -215,17 +213,21 @@ def _shifted(kept: dict, moves: list[Vector]) -> dict:
     return {**kept, "anchor": _added(kept["anchor"], moves[0]), "ends": [_moved_end(end, move) for end, move in zip(kept["ends"], moves)]}
 
 
-def _shift(before: Topology, after: Topology, tracked: list, end: dict) -> float | None:
-    """How far `end` moved along its normal (0 when it is still found); None when it cannot be traced."""
-    return 0.0 if faces_on(after, end) else _traced(before, after, tracked, end)
+def _shift(before: Topology, after: Topology, tracked: list, kept: dict, end: dict) -> float:
+    """How far `end` moved along its normal (0 when it is still found); raises when it is gone or cannot be traced."""
+    if faces_on(after, end):
+        return 0.0
+    offsets = _new_planes(before, after, tracked, end)
+    if not offsets:
+        raise OperationError(f"{_label(kept)} is kept, and this change would remove a face it measures; release the dimension first")
+    if len(offsets) > 1:  # its faces moved, and which plane each went to cannot be told
+        raise OperationError(f"{_label(kept)} is kept, and this edit would change it; release the dimension first")
+    return offsets.pop()
 
 
 def _settled(before: Topology, after: Topology, tracked: list, kept: dict, released: bool) -> dict:
     """One kept dimension on the result, with its ends where they are now; raises when the result would change or lose it."""
-    shifts = [_shift(before, after, tracked, end) for end in kept["ends"]]
-    if any(s is None for s in shifts):
-        raise OperationError(f"{_label(kept)} is kept, and this change would remove a face it measures; release the dimension first")
-    moves = [_scaled(end["normal"], s) for end, s in zip(kept["ends"], shifts)]
+    moves = [_scaled(end["normal"], _shift(before, after, tracked, kept, end)) for end in kept["ends"]]
     moved = _shifted(kept, moves)
     if _same_vector(*moves):  # nothing moved, or both faces moved together
         return moved

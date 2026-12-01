@@ -105,6 +105,21 @@ def test_typing_a_value_into_a_kept_dimension_changes_it(block: Session) -> None
     assert "50" in refused(block, {"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(block, 1)]}, "params": {"distance": 2}})
 
 
+def test_growing_a_body_with_several_parallel_faces_is_refused_as_a_change_not_as_a_removed_face() -> None:
+    bracket = Session()
+    bracket.handle({"type": "open_demo", "name": "bracket"})
+    for edge, _ in bracket.document.current.edges():
+        try:
+            bracket.handle({"type": "kept_add", "selection": {"edges": [edge]}})
+        except (OperationError, RequestError):
+            continue
+        if bracket.document.kept_list()[0]["value"] == pytest.approx(10):
+            break
+        bracket.handle({"type": "kept_release", "kept_id": bracket.document.kept_list()[0]["id"]})
+    with pytest.raises(OperationError, match="is kept, and this edit would change it"):
+        bracket.handle({"type": "tool_preview", "tool": "offset_body", "selection": {}, "params": {"distance": 1}})
+
+
 def test_undo_and_redo_carry_the_kept_dimension(block: Session) -> None:
     keep_width(block)
     block.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
