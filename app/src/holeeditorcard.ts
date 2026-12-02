@@ -89,6 +89,10 @@ export function createHoleEditor(d: HoleEditorDeps) {
       if (!d.toolPanel().isCard || !sections.some((s) => s.tool === openToolId)) return null;
       return kind === "boss" ? "boss_editor" : "hole_editor";
     },
+    /** Whether the form of `toolId` is placing a new hole on a flat face (then it has nothing to copy). */
+    placingNew(toolId: string): boolean {
+      return toolId === FEATURES_TOOL && kind === "new";
+    },
     /** The header drawn above the fields of a tool opened as a card (null for a tool that has no section). */
     header(tool: ToolInfo): HTMLElement | null {
       if (!sections.some((s) => s.tool === tool.id)) return null;

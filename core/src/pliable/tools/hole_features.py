@@ -9,6 +9,7 @@ from ..feature_finder import require_hole
 from ..holes import follow_cylinder, walls_on_axis
 from ..ops import OperationError, OpResult, planar_normal
 from ..shared.faces import _plane_axes
+from ..shared.feature_copy import COPY
 from ..shared.hole_edit import _target
 from ..topology import Topology
 from ..tools import Accepts, Param, Selection, Tool, get_tool, register
@@ -58,6 +59,7 @@ class HoleFeatures(Tool):
         Param("thread_size", "number", 0, options=SIZES),
         Param("thread_pitch", "length", 1.25),
         Param("thread_hand", "number", 0, options=("Right", "Left")),
+        COPY,
     ]
 
     @staticmethod

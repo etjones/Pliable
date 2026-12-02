@@ -4,11 +4,13 @@ import math
 
 from OCP.gp import gp_Vec
 
-from ..hole_rebuild import rebuild_hole
+from ..feature_finder import require_hole
+from ..hole_rebuild import hole_cutter, rebuild_hole
 from ..holes import follow_cylinder
 from ..ops import MIN_DISTANCE, OperationError, OpResult
-from ..shared.hole_edit import _HoleTool, _perpendicular, CLEARANCE
-from ..shared.solids import finish
+from ..shared.feature_copy import COPY, place_copies, unmoved_copy, wants_copy
+from ..shared.hole_edit import _HoleTool, _perpendicular, _target, CLEARANCE
+from ..shared.solids import _moved, finish
 from ..tools import Handle, Param, register, round_handles
 
 
@@ -23,7 +25,7 @@ class EditHole(_HoleTool):
         "Select a face of the hole or the circle at its opening; 0 leaves a size unchanged, and a depth as long as the body is through. "
         "Step depth sets how deep the counterbore or countersink at the opening goes (the far end's has End step depth)."
     )
-    params = [Param("diameter", "length", 0.0), Param("depth", "length", 0.0), Param("start", "length", 0.0), Param("dx", "length"), Param("dy", "length"), Param("dz", "length"), Param("step_depth", "length", 0.0), Param("end_step_depth", "length", 0.0)]
+    params = [Param("diameter", "length", 0.0), Param("depth", "length", 0.0), Param("start", "length", 0.0), Param("dx", "length"), Param("dy", "length"), Param("dz", "length"), Param("step_depth", "length", 0.0), Param("end_step_depth", "length", 0.0), COPY]
     move_vector = ("dx", "dy", "dz")
 
     def run(self, topology, selection, values, preview):
@@ -71,6 +73,8 @@ class EditHole(_HoleTool):
             if wanted > final_end - 10 * CLEARANCE:
                 raise OperationError("The step must be shallower than the hole")
             changes[key] = [_with_step_depth(steps[0], radius, wanted)] + [dict(x) for x in steps[1:]]
+        if wants_copy(values):
+            return self._copy(topology, selection, info, offset, changes, preview)
         if offset.Magnitude() < MIN_DISTANCE and not changes:
             return OpResult(topology.shape, [topology.face(i) for i in info.faces])
         move = offset if offset.Magnitude() >= MIN_DISTANCE else None
@@ -78,6 +82,21 @@ class EditHole(_HoleTool):
         # Keep the bore selected: the page measures the moved hole from it.
         for i in info.faces:
             result.tracked_faces += follow_cylinder(result.shape, topology.face(i), move, changes.get("diameter"), only_radius=info.diameter / 2)
+        return result
+
+    def _copy(self, topology, selection, info, offset: gp_Vec, changes: dict, preview: bool) -> OpResult:
+        """Apply to: Copy. The hole stays and a copy with the changes is cut where the move puts it; a copy with no change of
+        size is the hole's whole cut (its thread too). The copy's bore is tracked, so the copy is selected afterwards."""
+        faces = [topology.face(i) for i in info.faces]
+        if offset.Magnitude() < MIN_DISTANCE:
+            return unmoved_copy(topology.shape, faces, preview)
+        whole = None if changes else require_hole(topology, **_target(selection)).cutter
+        solid = _moved(whole[0], offset) if whole else hole_cutter(topology.shape, info, offset, **changes)
+        result = place_copies(topology.shape, [(solid, False)], faces, preview)
+        if not result.notice:
+            radius = changes["diameter"] / 2 if "diameter" in changes else None
+            for face in faces:
+                result.tracked_faces += follow_cylinder(result.shape, face, offset, radius, only_radius=info.diameter / 2)
         return result
 
     def handles(self, topology, selection, values):

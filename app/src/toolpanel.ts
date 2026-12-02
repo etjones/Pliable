@@ -17,7 +17,7 @@ import { axisPointPick, edgeAxisPicks } from "./toolformaxis.ts";
 import { planePicks } from "./toolformplane.ts";
 import { framePicks } from "./toolformframe.ts";
 import { scaleChoice } from "./toolformscale.ts";
-import { scaleCubes } from "./toolformmove.ts";
+import { applyToRow, scaleCubes } from "./toolformmove.ts";
 
 /** A parameter value: a number, or for `per_edge` parameters one [start, end] radius pair per selected edge. */
 export type ParamValue = number | number[][];
@@ -65,8 +65,10 @@ export interface ToolPanelHost {
   gizmoCenter?(): number[] | null;
   /** Whether the open tool's selection can be scaled (not edges, not a sketch): Move/Rotate/Scale hides its scale fields and button when it cannot. */
   scaleAvailable?(): boolean;
-  /** Whether the open tool's selection is whole bodies, so its Original or Copy choice shows (see applyto.ts). */
-  applyToAvailable?(): boolean;
+  /** Whether the Original or Copy choice of the tool `toolId` shows: its selection is whole bodies, or an existing hole or a boss (see applyto.ts). */
+  applyToAvailable?(toolId: string): boolean;
+  /** The Original or Copy choice of the open form was drawn or changed. */
+  applyToChanged?(): void;
   /** The open form changed (opened or closed). */
   changed?(): void;
   /** For a form opened as a card (openForm's `card`): the header drawn in place of the plain title, or null for none. */
@@ -160,7 +162,7 @@ export class ToolPanel {
     return this.open !== null;
   }
 
-  /** Set the open form's Apply to choice from outside (Alt-drag on the gizmo): true is Copy. */
+  /** Set the open form's Apply to choice from outside (an Alt tap, see altcopy.ts): true is Copy. */
   setApplyTo(copy: boolean) {
     const input = this.inputs.copy;
     if (!this.open || !input || (input.value === "1") === copy) return;
@@ -269,6 +271,7 @@ export class ToolPanel {
     planePicks(parts);
     framePicks(parts);
     scaleChoice(parts);
+    applyToRow(parts);
     scaleCubes(parts);
     this.baseNow = parts.baseNow;
     this.formEl.hidden = false;
