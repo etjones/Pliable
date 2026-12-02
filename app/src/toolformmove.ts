@@ -1,7 +1,7 @@
 /** The scale part of the Move/Rotate/Scale form: a button that hides or shows the scale cubes (remembered in the settings), and no scale fields or button
  *  when the selection cannot be scaled (edges, a sketch). */
 import { settings, updateSettings } from "./settings.ts";
-import { APPLY_TO_PARAM, APPLY_TO_TEXT, type ApplyTo } from "./applyto.ts";
+import { APPLY_TO_PARAM, APPLY_TO_TEXT, applyToKind, applyToTitles, type ApplyTo } from "./applyto.ts";
 import { uiIcon } from "./icons.ts";
 import type { FormParts } from "./toolformparts.ts";
 
@@ -9,11 +9,13 @@ export const SCALE_FIELDS = ["sx", "sy", "sz", "su"];
 /** The pivot fields are filled by Pick base point, never typed. */
 export const PIVOT_FIELDS = ["pivot", "px", "py", "pz"];
 
-/** "Apply to: Original | Copy" under the pick buttons, for a whole-body selection (or the whole one-body model). It follows the selection while the form stays open,
- *  keeps the choice while it shows, and starts on Original each time the tool opens. */
-function applyTo(f: FormParts) {
+/** "Apply to: Original | Copy" under the pick buttons, for a whole-body selection (or the whole one-body model), and above the move fields of the Hole Editor's and
+ *  Boss Editor's forms. It follows the selection while the form stays open, keeps the choice while it shows, and starts on Original each time the tool opens. */
+export function applyToRow(f: FormParts) {
   const input = f.inputs[APPLY_TO_PARAM];
-  if (!input) return;
+  const kind = applyToKind(f.tool.id);
+  if (!input || !kind) return;
+  const titles = applyToTitles(kind);
   f.rowOf[APPLY_TO_PARAM]?.style.setProperty("display", "none"); // the buttons set the field
   const row = document.createElement("div");
   row.className = "row";
@@ -24,12 +26,13 @@ function applyTo(f: FormParts) {
   const buttons = new Map<ApplyTo, HTMLButtonElement>();
   const sync = () => {
     for (const [id, button] of buttons) button.classList.toggle("active", (input.value === "1") === (id === "copy"));
+    f.host.applyToChanged?.();
   };
   for (const id of ["original", "copy"] as const) {
     const choice = APPLY_TO_TEXT.choices[id];
     const button = document.createElement("button");
     button.type = "button";
-    button.title = choice.title;
+    button.title = titles[id];
     button.style.cssText = "flex:1;text-align:center";
     button.append(uiIcon(choice.icon), ` ${choice.text}`);
     button.addEventListener("click", () => {
@@ -46,7 +49,7 @@ function applyTo(f: FormParts) {
   sync();
   (f.rowOf.dx ?? f.buttons).before(row); // directly under the pick buttons, above the move fields
   const follow = () => {
-    const shown = !!f.host.applyToAvailable?.();
+    const shown = !!f.host.applyToAvailable?.(f.tool.id);
     const was = row.style.display !== "none";
     row.style.display = shown ? "flex" : "none";
     if (!shown && input.value !== "0") {
@@ -61,7 +64,6 @@ function applyTo(f: FormParts) {
 
 export function scaleCubes(f: FormParts) {
   if (f.tool.id !== "move_body") return;
-  applyTo(f);
   for (const name of PIVOT_FIELDS) f.rowOf[name]?.style.setProperty("display", "none");
   if (f.host.scaleAvailable && !f.host.scaleAvailable()) {
     for (const name of SCALE_FIELDS) f.rowOf[name]?.style.setProperty("display", "none");

@@ -40,7 +40,7 @@ export function resolveEnds(changed: string, values: FeatureValues, kind: "new" 
 /** The fields not shown: those of a feature switched off, those of the other kind of hole (a new hole is placed by its offsets, an existing one
  *  by its start and moves), the pitch unless the thread size is Custom, and the end of a feature when a new hole is blind (it has no far end). */
 export function hiddenFields(kind: "new" | "hole", values: FeatureValues): string[] {
-  const hidden: string[] = kind === "new" ? ["start", "dx", "dy", "dz"] : ["offset_u", "offset_v"];
+  const hidden: string[] = kind === "new" ? ["start", "dx", "dy", "dz", "copy"] : ["offset_u", "offset_v", "copy"]; // copy: the Apply to row sets it (toolformmove.ts)
   const { bore, sink, thread } = featuresOf(values);
   if (bore === null) hidden.push("bore_by", "bore_diameter", "bore_offset", "bore_depth", "bore_end");
   else hidden.push(num(values, "bore_by") >= 0.5 ? "bore_diameter" : "bore_offset");
