@@ -4,6 +4,7 @@ from OCP.gp import gp_Vec
 
 from ..feature_finder import selected_features
 from ..ops import MIN_DISTANCE, OperationError, OpResult
+from ..shared.feature_copy import COPY, copy_selected, wants_copy
 from ..shared.hole_groups import _CylinderFaces, apply_holes
 from ..shared.solids import finish
 from ..tools import Accepts, Param, get_tool, register
@@ -16,7 +17,7 @@ class EditBoss(_CylinderFaces):
     description = "Changes the diameter and the position of a boss together, keeping its height. Select its round face; a diameter of 0 leaves it unchanged."
     related = ("equal_radius",)
     accepts = Accepts(faces=(1, None))
-    params = [Param("diameter", "length", 0.0), Param("dx", "length"), Param("dy", "length"), Param("dz", "length")]
+    params = [Param("diameter", "length", 0.0), Param("dx", "length"), Param("dy", "length"), Param("dz", "length"), COPY]
     move_vector = ("dx", "dy", "dz")
 
     def applies(self, topology, selection):
@@ -37,11 +38,13 @@ class EditBoss(_CylinderFaces):
             raise OperationError("The diameter can't be negative")
         offset = gp_Vec(values["dx"], values["dy"], values["dz"])
         resize, move = diameter >= MIN_DISTANCE, offset.Magnitude() >= MIN_DISTANCE
-        if not resize and not move:
+        if not resize and not move and not wants_copy(values):
             return OpResult(topology.shape, [topology.face(i) for i in selection.faces])
         features = selected_features(topology, selection)
         if not all(f.is_boss for f in features):
             raise OperationError("Select the round wall of a boss")
+        if wants_copy(values):
+            return copy_selected(topology, selection, offset, preview, diameter / 2 if resize else None)
         walls = [f.wall for f in features]
         result = finish(apply_holes(topology.shape, walls, [(diameter / 2 if resize else None, offset if move else None)] * len(walls)))
         from ..holes import follow_cylinder

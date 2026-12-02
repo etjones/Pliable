@@ -11,6 +11,28 @@ export const APPLY_TO_TEXT: { label: string; choices: Record<ApplyTo, { text: st
   },
 };
 
+/** What the choice copies, by the tool that carries it: a body (Move/Rotate/Scale), a hole (the Hole Editor's forms) or a boss (the Boss Editor's form). */
+export type ApplyToKind = "body" | "hole" | "boss";
+
+const KIND_OF: Record<string, ApplyToKind> = { move_body: "body", hole_features: "hole", move_hole: "hole", edit_boss: "boss" };
+
+/** The kind of thing the open tool's choice copies, or null for a tool that has no such choice. */
+export function applyToKind(toolId: string | null): ApplyToKind | null {
+  return (toolId !== null && KIND_OF[toolId]) || null;
+}
+
+/** The two tooltips for a kind: the body's are the table's own, a hole's and a boss's name the feature. */
+export function applyToTitles(kind: ApplyToKind): Record<ApplyTo, string> {
+  if (kind === "body") return { original: APPLY_TO_TEXT.choices.original.title, copy: APPLY_TO_TEXT.choices.copy.title };
+  return { original: `Original: move or change this ${kind}.`, copy: `Copy: leave this ${kind} alone and make a new ${kind} with the change.` };
+}
+
+/** Whether the choice shows in a form of the Hole Editor or Boss Editor: always for several holes and for bosses; in the one-hole form only for an existing hole
+ *  (`newHole`: the form is placing a new hole on a flat face, which has nothing to copy). */
+export function featureApplyToVisible(toolId: string, newHole: boolean): boolean {
+  return applyToKind(toolId) !== null && !(toolId === "hole_features" && newHole);
+}
+
 /** The parameter of the tool that carries the choice (0 original, 1 copy). */
 export const APPLY_TO_PARAM = "copy";
 

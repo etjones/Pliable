@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { APPLY_TO_TEXT, APPLY_TO_PARAM, applyToVisible } from "../src/applyto.ts";
+import { APPLY_TO_TEXT, APPLY_TO_PARAM, applyToKind, applyToTitles, applyToVisible, featureApplyToVisible } from "../src/applyto.ts";
 import { UI_ICONS } from "../src/icons.ts";
 
 test("every word of the Apply to control is in one table, with the owner's tooltips and an icon each", () => {
@@ -41,3 +41,27 @@ test("the choice follows a changing selection", () => {
   for (const [sels, bodies, shown] of steps) assert.equal(applyToVisible(sels, false, bodies), shown, JSON.stringify([sels, bodies]));
 });
 
+
+test("the choice belongs to Move/Rotate/Scale and to the move forms of the Hole Editor and Boss Editor", () => {
+  assert.equal(applyToKind("move_body"), "body");
+  assert.equal(applyToKind("hole_features"), "hole");
+  assert.equal(applyToKind("move_hole"), "hole");
+  assert.equal(applyToKind("edit_boss"), "boss");
+  assert.equal(applyToKind("push_pull"), null);
+  assert.equal(applyToKind("resize_hole"), null);
+  assert.equal(applyToKind(null), null);
+});
+
+test("the tooltips name what is copied: the body's are the owner's, a hole's and a boss's name the feature", () => {
+  assert.deepEqual(applyToTitles("body"), { original: APPLY_TO_TEXT.choices.original.title, copy: APPLY_TO_TEXT.choices.copy.title });
+  assert.deepEqual(applyToTitles("hole"), { original: "Original: move or change this hole.", copy: "Copy: leave this hole alone and make a new hole with the change." });
+  assert.deepEqual(applyToTitles("boss"), { original: "Original: move or change this boss.", copy: "Copy: leave this boss alone and make a new boss with the change." });
+});
+
+test("in the Hole Editor the choice shows for an existing hole, several holes and a boss, never while a new hole is placed", () => {
+  assert.equal(featureApplyToVisible("hole_features", false), true);
+  assert.equal(featureApplyToVisible("hole_features", true), false); // a new hole on a flat face: nothing to copy
+  assert.equal(featureApplyToVisible("move_hole", false), true);
+  assert.equal(featureApplyToVisible("edit_boss", false), true);
+  assert.equal(featureApplyToVisible("resize_hole", false), false);
+});

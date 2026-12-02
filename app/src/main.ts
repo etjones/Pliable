@@ -3,7 +3,8 @@ import { installTimingLog } from "./devtimingpage.ts";
 import { leavePromptDisabled } from "./leaveprompt.ts";
 import * as THREE from "three";
 import { moveHandlesAt } from "./placepick.ts";
-import { applyToVisible } from "./applyto.ts";
+import { applyToKind, applyToVisible, featureApplyToVisible } from "./applyto.ts";
+import { CopyCursor } from "./copycursor.ts";
 import { AltCopyToggle, altCopyApplies } from "./altcopy.ts";
 import { bodyCentres, movedBodies } from "./slide.ts";
 import { PointPicker, ReferenceView } from "./reference.ts";
@@ -283,6 +284,8 @@ function setChosenSketch(id: number | null) {
 let sketchMove: number | null = null;
 /** "Alt: copy on" or "Alt: copy off", kept on the status line while the tool stays open (altcopy.ts). */
 let altCopyNote = "";
+/** The system's copy cursor over the 3D view while the open form's Apply to choice is Copy (copycursor.ts). */
+const copyCursor = new CopyCursor($("viewport"));
 
 /** Open Move/Rotate for a sketch: the region pick that led here is taken out of the model first, then the same arrows and rings move the sketch. */
 async function openSketchMove(tool: ToolInfo, id: number, surface: Surface) {
@@ -723,7 +726,8 @@ viewport.onHoverBody = (id) => bodyList.setHovered(id);
 function centreRequest(face: number, o: { x: number; y: number; z: number }) {
   const tool = tools.find((t) => t.id === "move_hole");
   if (!tool) return null;
-  return { tool: tool.id, selection: selectionPayload(expand(tool, [{ kind: "face", id: face }])), params: { dx: o.x, dy: o.y, dz: o.z } };
+  const copy = applyToKind(toolPanel.openToolId) === "hole" && toolPanel.applyToCopy ? 1 : 0; // the Hole Editor's Apply to: Copy holds for a center dot drag too
+  return { tool: tool.id, selection: selectionPayload(expand(tool, [{ kind: "face", id: face }])), params: { dx: o.x, dy: o.y, dz: o.z, copy } };
 }
 installHoleCentreMove({
   viewport,
@@ -1360,7 +1364,8 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
   },
   tools: () => listedTools(),
   gizmoCenter: () => viewport.manipulator.items.find((i) => i.info.param === "dx")?.info.anchor ?? null,
-  applyToAvailable: () => applyToVisible(app.currentSels, movableSketch() !== null, bodyList.order.length),
+  applyToAvailable: (toolId) => (applyToKind(toolId) === "body" ? applyToVisible(app.currentSels, movableSketch() !== null, bodyList.order.length) : featureApplyToVisible(toolId, holeEditor.placingNew(toolId))),
+  applyToChanged: () => copyCursor.set(toolPanel.isOpen && toolPanel.applyToCopy),
   scaleAvailable: () => !app.currentSels.some((s) => s.kind === "edge") && movableSketch() === null,
   cardHeader: (tool) => holeEditor.header(tool),
   cardForm: (tool, values, changed) => holeEditor.form(tool, values, changed),
@@ -1528,6 +1533,7 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
   cancelEyedrop,
   changed: () => {
     if (toolPanel.isOpen) pushPullCard.close(); // another tool's form takes the card's place
+    copyCursor.set(toolPanel.isOpen && toolPanel.applyToCopy);
     if (!toolPanel.isOpen) {
       altCopyNote = "";
       pointPicker.cancel(); // a point pick the closed form was waiting for (Apply during Pick destination point) must not stay armed
@@ -1568,7 +1574,7 @@ viewport.handleStartsItemDrag = (info) =>
   !toolPanel.isOpen && selectionHandleTool?.id === "push_pull" && !info.toggle && info.param === dragParam(selectionHandleTool);
 // A bare tap of Alt switches Apply to: Copy on and the next tap off, before or during a Move/Rotate/Scale gizmo drag or while a value is typed on it (altcopy.ts).
 const altCopy = new AltCopyToggle({
-  applies: () => altCopyApplies(toolPanel.openToolId, toolPanel.host.applyToAvailable?.() ?? false),
+  applies: () => altCopyApplies(toolPanel.openToolId, (toolPanel.openToolId !== null && toolPanel.host.applyToAvailable?.(toolPanel.openToolId)) ?? false),
   current: () => toolPanel.applyToCopy,
   set: (copy) => toolPanel.setApplyTo(copy), // what is on at release (or when the typed value is confirmed) stays until the tool applies or closes
   say: (text) => {

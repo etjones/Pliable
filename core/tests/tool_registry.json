@@ -305,6 +305,13 @@
     "default": 0.0,
     "drag": false,
     "options": []
+   },
+   {
+    "name": "copy",
+    "kind": "number",
+    "default": 0,
+    "drag": false,
+    "options": []
    }
   ],
   "related": [
@@ -415,6 +422,13 @@
     "name": "dz",
     "kind": "length",
     "default": 0.0,
+    "drag": false,
+    "options": []
+   },
+   {
+    "name": "copy",
+    "kind": "number",
+    "default": 0,
     "drag": false,
     "options": []
    }
@@ -3555,6 +3569,13 @@
      "Right",
      "Left"
     ]
+   },
+   {
+    "name": "copy",
+    "kind": "number",
+    "default": 0,
+    "drag": false,
+    "options": []
    }
   ],
   "related": [],
@@ -4116,6 +4137,13 @@
     "name": "end_step_depth",
     "kind": "length",
     "default": 0.0,
+    "drag": false,
+    "options": []
+   },
+   {
+    "name": "copy",
+    "kind": "number",
+    "default": 0,
     "drag": false,
     "options": []
    }
