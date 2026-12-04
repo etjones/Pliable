@@ -40,6 +40,12 @@ def project_type() -> dict:
     }
 
 
+def project_document() -> dict:
+    """The declaration that Pliable.app opens project files (a double-click, Open With)."""
+    return {"CFBundleTypeName": "Pliable project", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Owner",
+            "LSItemContentTypes": [PROJECT_TYPE], "CFBundleTypeIconFile": "icon.icns"}
+
+
 def extension_info(name: str, point: str, principal: str, identifier: str, version: str) -> dict:
     """The Info.plist of one Quick Look extension."""
     attributes: dict = {"QLSupportedContentTypes": [PROJECT_TYPE]}

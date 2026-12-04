@@ -56,7 +56,14 @@ def save_folder(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def app(request: pytest.FixtureRequest, tmp_path: Path, save_folder: Path) -> Iterator[DesktopApp]:
+def opened_at_start() -> Path | None:
+    """A project file named on the command line when the program is started. None here; a test module that wants one
+    defines its own fixture of this name."""
+    return None
+
+
+@pytest.fixture
+def app(request: pytest.FixtureRequest, tmp_path: Path, save_folder: Path, opened_at_start: Path | None) -> Iterator[DesktopApp]:
     """The program, started from a temporary copy: beside a plain program the shell keeps its data in that folder."""
     if sys.platform != "darwin":
         pytest.skip("These shell tests drive the macOS accessibility system")
@@ -74,7 +81,8 @@ def app(request: pytest.FixtureRequest, tmp_path: Path, save_folder: Path) -> It
     scratch.mkdir()
     environment = {**os.environ, "PLIABLE_SAVE_DIR": str(save_folder), "TMPDIR": str(scratch)}
     with (home / "shell.log").open("w") as output:  # what the shell itself printed, for reading after a failure
-        process = subprocess.Popen([str(home / "Pliable")], env=environment, stdout=output, stderr=subprocess.STDOUT)
+        command = [str(home / "Pliable"), *([str(opened_at_start)] if opened_at_start else [])]
+        process = subprocess.Popen(command, env=environment, stdout=output, stderr=subprocess.STDOUT)
     log = home / "data" / "core.log"
     started: list[int] = []
     try:

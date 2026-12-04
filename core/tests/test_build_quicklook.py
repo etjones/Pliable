@@ -55,6 +55,12 @@ def test_both_extensions_are_registered_for_the_project_type() -> None:
     assert points == {"com.apple.quicklook.preview", "com.apple.quicklook.thumbnail"}
 
 
+def test_the_app_opens_the_project_type_it_declares() -> None:
+    document = quicklook.project_document()
+    assert document["LSItemContentTypes"] == [quicklook.project_type()["UTTypeIdentifier"]]
+    assert (document["CFBundleTypeRole"], document["LSHandlerRank"]) == ("Editor", "Owner")
+
+
 def test_headers_of_the_needed_toolkits_land_in_one_folder(tmp_path: Path) -> None:
     archive = tmp_path / "source.tar.gz"
     files = {

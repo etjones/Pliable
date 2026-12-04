@@ -2,6 +2,9 @@
 // serves in a native window. Portable: everything it writes goes in a `data` folder next to the program (in the user's data folder inside a Linux AppImage or a macOS app bundle).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod filetype;
+mod openfile;
+
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -11,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use tauri::webview::DownloadEvent;
+use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -579,12 +582,19 @@ fn stop_core_on_signal(handle: tauri::AppHandle) -> std::io::Result<()> {
 }
 
 fn main() {
+    let data = data_root(&program_dir());
+    let folder = std::env::current_dir().unwrap_or_default();
+    let requested = openfile::project_argument(std::env::args_os(), &folder);
+    if requested.as_deref().is_some_and(|project| openfile::hand_to_running(&data, project)) {
+        return; // the copy that is already running opens the file in its window
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Core(Mutex::new(None)))
         .manage(Leaving::default())
         .manage(CurrentFile::default())
-        .setup(|app| {
+        .manage(openfile::Opening::default())
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             ask_on_menu_quit(app.handle())?;
             #[cfg(unix)]
@@ -596,6 +606,12 @@ fn main() {
                     .title(window_title(None))
                     .inner_size(1440.0, 900.0)
                     .min_inner_size(900.0, 600.0)
+                    .on_page_load(|window, payload| {
+                        // The loading page is not the core's page: a file to open waits for the second.
+                        if payload.event() == PageLoadEvent::Finished && payload.url().scheme() == "http" {
+                            openfile::page_loaded(window.app_handle());
+                        }
+                    })
                     .on_document_title_changed(|window, title| {
                         window
                             .state::<Leaving>()
@@ -617,6 +633,12 @@ fn main() {
                     .initialization_script(SHELL_SAVES_SCRIPT);
             }
             let window = builder.build()?;
+            openfile::listen_for_window(app.handle(), &data_root(&dir));
+            if let Some(project) = requested {
+                openfile::open(app.handle(), project);
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            std::thread::spawn(filetype::register);
             match start_core(&dir, port) {
                 Ok(child) => {
                     *app.state::<Core>().0.lock().unwrap() = Some(child);
@@ -629,7 +651,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building the Pliable shell");
 
-    app.run(|handle, event| match event {
+    app.run(move |handle, event| match event {
         // Closing the window or quitting with unsaved work asks first.
         RunEvent::WindowEvent {
             event: WindowEvent::CloseRequested { api, .. },
@@ -644,7 +666,16 @@ fn main() {
                 api.prevent_exit();
             }
         }
+        // macOS asks the running program to open a file (a double-click, or Open With).
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let project = urls.into_iter().filter_map(|url| url.to_file_path().ok()).find(|path| is_project(path));
+            if let Some(project) = project {
+                openfile::open(handle, project);
+            }
+        }
         RunEvent::Exit => {
+            openfile::stop_listening(handle, &data);
             stop_core(handle);
         }
         _ => {}
