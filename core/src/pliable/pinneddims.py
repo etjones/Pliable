@@ -29,7 +29,7 @@ not drawn, and the next tool run drops it).
 from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepTools import BRepTools
+from OCP.BRepTools import BRepTools, BRepTools_History
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopoDS import TopoDS
@@ -205,9 +205,9 @@ def _faces(shapes: list) -> list:
     return [TopoDS.Face(shape) for shape in shapes if shape.ShapeType() == TopAbs_FACE]
 
 
-def _settled(before: Topology, after: Topology, tracked: list, pinned: dict) -> dict | None:
+def _settled(before: Topology, after: Topology, tracked: list, pinned: dict, history: BRepTools_History | None = None) -> dict | None:
     """One pinned dimension on the result, with its references where they are now and the value between them; None when one is lost."""
-    ends = [pinrefs.followed(before, after, tracked, end) for end in pinned["ends"]]
+    ends = [pinrefs.followed(before, after, tracked, end, history) for end in pinned["ends"]]
     if any(end is None for end in ends):
         return None
     anchor = added(pinned["anchor"], between(pinned["ends"][0]["origin"], ends[0]["origin"]))  # the anchor goes with the first reference
@@ -226,7 +226,7 @@ def follow(before: Topology, after: Topology, result: OpResult, pinned: list[dic
         if not intact(before, entry):
             continue
         carried = _carried(after, entry, result.moved) if result.moved else entry
-        settled = _settled(before, after, tracked, carried)
+        settled = _settled(before, after, tracked, carried, result.history)
         if settled is not None:
             held.append(settled)
     return held

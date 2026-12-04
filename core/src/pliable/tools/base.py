@@ -411,7 +411,7 @@ class Tool:
             if narrowed:
                 result = narrowed.widen(result)
             result = keep_locked(topology, result)
-            if not preview:
+            if not preview or getattr(topology, "trace_faces", False):  # a preview is traced only when asked (pinned dimensions follow faces)
                 result.history = traced(topology.shape, result.shape, made)  # where each face went (facehistory.py)
             if preview and result.cutters:
                 from ..ghost import attach_ghost

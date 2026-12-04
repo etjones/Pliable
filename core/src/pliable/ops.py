@@ -59,7 +59,7 @@ class OpResult:
     merged: bool = False
     # Whole-body tools run as "Copy": the new solids and the index of the solid each is a copy of, so the new bodies are named like Duplicate names them (see handlers/tools.py).
     copies: list = field(default_factory=list)
-    # Where each face of the tool's input went (facehistory.py): set by Tool.execute on a commit, None for a preview.
+    # Where each face of the tool's input went (facehistory.py): set by Tool.execute on a commit (and on a preview when asked).
     history: BRepTools_History | None = None
 
 

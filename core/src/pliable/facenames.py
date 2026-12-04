@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from OCP.BRepTools import BRepTools_History
 
-from .facehistory import _shapes
+from .facehistory import successors
 from .topology import Topology
 
 
@@ -26,24 +26,13 @@ def fresh(topology: Topology) -> FaceNames:
     return FaceNames(tuple(range(topology.face_count)), topology.face_count)
 
 
-def _target(before_face, after: Topology, history: BRepTools_History | None) -> int | None:
-    """The one face of `after` that `before_face` is, or None (gone, split, or nothing says)."""
-    same = after.face_id(before_face)
-    if same is not None:
-        return same
-    if history is None:
-        return None
-    modified = _shapes(history.Modified(before_face))
-    return after.face_id(modified[0]) if len(modified) == 1 else None
-
-
 def carried(before: Topology, names: FaceNames, after: Topology, history: BRepTools_History | None) -> FaceNames:
     """The names of `after`, the state an edit made from `before` (named `names`), through the edit's `history`."""
     claims: dict[int, list[int]] = {}
     for i, face in before.faces():
-        target = _target(face, after, history)
-        if target is not None:
-            claims.setdefault(target, []).append(names.names[i])
+        targets = successors(face, after, history)
+        if len(targets) == 1:
+            claims.setdefault(targets[0], []).append(names.names[i])
     out, next_name = [], names.next
     for j in range(after.face_count):
         claimed = claims.get(j, [])

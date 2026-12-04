@@ -15,10 +15,11 @@ its face is gone or cannot be told apart from others that changed.
 import math
 
 from OCP.BRepAdaptor import BRepAdaptor_Surface
-from OCP.BRepTools import BRepTools
+from OCP.BRepTools import BRepTools, BRepTools_History
 from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.gp import gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
+from .facehistory import successors
 from .ops import OperationError, planar_normal
 from .topology import Topology
 
@@ -166,9 +167,49 @@ def _followed_axis(before: Topology, after: Topology, tracked: list, ref: dict) 
     return None
 
 
-def followed(before: Topology, after: Topology, tracked: list, ref: dict) -> dict | None:
-    """`ref` as it is on a tool's result, or None when it is lost. `tracked` are the faces the tool reports as changed."""
-    return _followed_axis(before, after, tracked, ref) if is_axis(ref) else _followed_plane(before, after, tracked, ref)
+def _traced_axis(ref: dict, faces: list) -> dict | None:
+    """The one axis `faces` (where the faces of an axis went) lie on, still along it and still a whole wall or a part of
+    one as before; None when they turned or do not share one axis."""
+    axes = [axis_of(face) for face in faces]
+    if any(a is None or a["full"] != ref["full"] or not _parallel(a, ref) for a in axes) or not all(same_axis(axes[0], a) for a in axes):
+        return None
+    return min(axes, key=lambda a: length(between(ref["origin"], a["origin"])))
+
+
+def _traced_plane(ref: dict, faces: list) -> dict | None:
+    """The one plane `faces` (where the faces of a plane went) lie on, still facing the same way; None when they turned
+    or lie on different planes."""
+    offsets = {None if (d := _plane_offset(ref, face)) is None else round(d, 6) for face in faces}
+    if None in offsets or len(offsets) != 1:
+        return None
+    offset = offsets.pop()
+    return {"origin": added(ref["origin"], scaled(ref["normal"], offset)), "normal": list(ref["normal"])}
+
+
+def _traced(before: Topology, after: Topology, history: BRepTools_History, ref: dict) -> tuple[bool, dict | None]:
+    """`ref` after an edit by the edit's face history (facehistory.py): (True, the reference) when the history follows
+    the faces it lies on; (True, None) when it follows them to faces that turned or disagree; (False, None) when it says
+    nothing about them (gone, or the tool reported nothing)."""
+    faces = [after.face(i) for face in found(before, ref) for i in successors(face, after, history)]
+    if not faces:
+        return False, None
+    return True, _traced_axis(ref, faces) if is_axis(ref) else _traced_plane(ref, faces)
+
+
+def followed(before: Topology, after: Topology, tracked: list, ref: dict, history: BRepTools_History | None = None) -> dict | None:
+    """`ref` as it is on a tool's result, or None when it is lost. `tracked` are the faces the tool reports as changed;
+    `history` is the tool's face history (OpResult.history), when it has one. The history decides first; the geometric
+    search below decides only for faces the history says nothing about. When the two disagree the reference is lost,
+    never moved to another face."""
+    geometric = _followed_axis(before, after, tracked, ref) if is_axis(ref) else _followed_plane(before, after, tracked, ref)
+    if history is None:
+        return geometric
+    known, traced = _traced(before, after, history, ref)
+    if not known:
+        return geometric
+    if traced is None or (geometric is not None and not same(traced, geometric)):
+        return None
+    return geometric if geometric is not None else traced
 
 
 def vector(value) -> list[float]:

@@ -171,3 +171,14 @@ def chained(first: BRepTools_History, then: BRepTools_History) -> BRepTools_Hist
     `first` is changed in place and returned."""
     first.Merge(then)
     return first
+
+
+def successors(face: TopoDS_Shape, after: Any, history: BRepTools_History | None) -> list[int]:
+    """The ids in `after` (a Topology) of the faces `face` became: itself when unchanged, else every face the history
+    says it was modified into (more than one when it was split). Empty when it is gone or nothing says."""
+    same = after.face_id(face)
+    if same is not None:
+        return [same]
+    if history is None:
+        return []
+    return [i for f in _shapes(history.Modified(face)) if (i := after.face_id(f)) is not None]

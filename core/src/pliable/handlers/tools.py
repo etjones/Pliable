@@ -104,6 +104,7 @@ class ToolHandlers:
         topology.datums = document.datum_list()  # for tools that work about a datum plane (symmetric push/pull)
         topology.hidden_bodies = frozenset(int(i) for i in request.get("hidden") or [])  # the app's hidden bodies: automatic merges and cuts skip them
         topology.interact = request.get("interact")  # "this" or "others" (see interaction.py); absent = the tool's default
+        topology.trace_faces = bool(document.pinned_list())  # pinned dimensions follow their faces by the face history, in previews too
         tool = get_tool(str(request.get("tool")))
         if request.get("edit_body") is not None:
             return self._edit_primitive(request, tool, commit)
