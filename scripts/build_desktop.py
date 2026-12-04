@@ -12,6 +12,7 @@ import hashlib, json, os, platform, plistlib, shutil, stat, subprocess, sys, url
 from pathlib import Path
 
 from build import appimage_name, platform_label
+from build_quicklook import add_quicklook, project_document, project_type
 from bundle_webkit import bundle_webkit
 
 APPIMAGETOOL = "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage"
@@ -57,7 +58,7 @@ def appimage(shell: Path, label: str) -> Path:
 
 
 def app_bundle(shell: Path, folder: Path) -> Path:
-    """Pliable.app in the folder: the shell, the frozen core in Resources, the icon and an Info.plist."""
+    """Pliable.app in the folder: the shell, the frozen core in Resources, the icon, an Info.plist and the Quick Look extensions."""
     bundle = folder / "Pliable.app"
     contents = bundle / "Contents"
     (contents / "MacOS").mkdir(parents=True)
@@ -70,8 +71,11 @@ def app_bundle(shell: Path, folder: Path) -> Path:
         "CFBundleIdentifier": config["identifier"], "CFBundleIconFile": "icon.icns", "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": config["version"], "CFBundleVersion": config["version"],
         "LSMinimumSystemVersion": "10.15", "NSHighResolutionCapable": True,
+        "UTExportedTypeDeclarations": [project_type()],
+        "CFBundleDocumentTypes": [project_document()],
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    add_quicklook(contents, desktop / "quicklook", desktop / "dist", config["identifier"], config["version"], platform.machine())
     subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)  # ad-hoc: Apple silicon runs only signed code
     return bundle
 
