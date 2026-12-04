@@ -30,6 +30,11 @@ def shows_bodies(app: DesktopApp, count: int) -> None:
     wait_until(lambda: app.has_button(f"▾ Bodies {count}"), f"the model with {count} bodies", 30)
 
 
+def asks_about_unsaved_work(app: DesktopApp) -> None:
+    """The page's own question is up: Close Anyway, Cancel or Save. (Other cards have a Cancel button too, so wait for this one.)"""
+    wait_until(lambda: app.has_button("Close Anyway"), "the question about unsaved work")
+
+
 def start_again_with(app: DesktopApp, project: Path) -> None:
     """Start a second copy of the program with a file, as a double-click does where every double-click starts the program."""
     second = subprocess.run([app.process.args[0], str(project)], capture_output=True, text=True, timeout=20)
@@ -57,12 +62,15 @@ def test_a_second_copy_hands_its_file_to_the_running_window(app: DesktopApp, tmp
 def test_a_handed_over_file_asks_about_unsaved_work_first(app: DesktopApp, tmp_path: Path) -> None:
     make_ready(app)
     shows_bodies(app, 3)
-    app.press("Add box")
+    app.press("Primitives")  # one edit: a box with the tool's own values
     app.press("Apply")
     shows_bodies(app, 4)
     start_again_with(app, boxes(tmp_path / "five.plbl", 5))
-    app.press("Cancel")  # the page's own question: Close Anyway, Cancel or Save
+    asks_about_unsaved_work(app)
+    app.press("Cancel")
+    wait_until(lambda: not app.has_button("Close Anyway"), "the question to close")
     shows_bodies(app, 4)
     start_again_with(app, boxes(tmp_path / "five.plbl", 5))
+    asks_about_unsaved_work(app)
     app.press("Close Anyway")
     shows_bodies(app, 5)
