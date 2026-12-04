@@ -17,6 +17,7 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.gp import gp_Dir, gp_Pnt, gp_Vec
 
+from .facehistory import record
 from .ops import OperationError, _boolean, _faces_of, planar_normal, pull_direction, solids_of
 from .opserrors import MIN_DISTANCE
 from .pushpull_modes import _prism
@@ -95,6 +96,7 @@ def pull_to_extent(shape, faces, direction, mode: str, extent: str, flip: bool =
                     sweep.Build()
                     common = BRepAlgoAPI_Common(long_prism, sweep.Shape()) if sweep.IsDone() else None
                     if common is not None and common.IsDone() and not common.Shape().IsNull():
+                        record(hit, sweep, common)
                         pieces.extend(_solid_pieces(common.Shape()))
         if not pieces:
             raise OperationError(f"{name}: nothing lies beyond the face in the pull direction" if extent == "last" else "Through all: nothing to extrude through")

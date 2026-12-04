@@ -11,6 +11,7 @@ from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFille
 from OCP.BRepLProp import BRepLProp_SLProps
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
+from OCP.BRepTools import BRepTools_History
 from OCP.GeomAbs import GeomAbs_Arc
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.GeomAbs import GeomAbs_Plane
@@ -21,6 +22,7 @@ from OCP.BRep import BRep_Builder
 from OCP.TopoDS import TopoDS_CompSolid, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
 from OCP.collections import List_TopoDS_Shape
 
+from .facehistory import record
 from .subshapes import sub_shapes
 from .volume import volume_of
 from .opserrors import MIN_DISTANCE, OperationError  # noqa: F401
@@ -57,6 +59,8 @@ class OpResult:
     merged: bool = False
     # Whole-body tools run as "Copy": the new solids and the index of the solid each is a copy of, so the new bodies are named like Duplicate names them (see handlers/tools.py).
     copies: list = field(default_factory=list)
+    # Where each face of the tool's input went (facehistory.py): set by Tool.execute on a commit, None for a preview.
+    history: BRepTools_History | None = None
 
 
 def _follow(history_op, shapes: list[TopoDS_Shape]) -> list[TopoDS_Shape]:
@@ -90,6 +94,7 @@ def _boolean(shape: TopoDS_Shape, tool: TopoDS_Shape, fuse: bool, glue: bool):
     operation.Build()
     if not operation.IsDone() or operation.Shape().IsNull():
         return None
+    record(operation)
     return operation
 
 
@@ -220,6 +225,7 @@ def fillet_chamfer(shape: TopoDS_Shape, edges: list[TopoDS_Edge], distance: floa
     result = maker.Shape()
     if not is_valid(result):
         raise OperationError("Operation produced invalid geometry")
+    record(maker)
     generated = []
     for edge in edges:
         generated.extend(maker.Generated(edge))

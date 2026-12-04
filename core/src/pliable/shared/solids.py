@@ -18,6 +18,7 @@ from OCP.TopExp import TopExp_Explorer as _Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
+from ..facehistory import record, record_copy
 from ..facemerge import merge_faces
 from ..mergescope import finish_scoped, merge_start
 from ..ops import _boolean, keep_compound, OperationError, OpResult, solids_of
@@ -105,6 +106,7 @@ def _defeature(topology, selection, what: str) -> OpResult:
         raise OperationError(f"Could not {what}: the kernel refused ({e})") from e
     if not operation.IsDone() or operation.Shape().IsNull():
         raise OperationError(f"Could not {what}: the neighboring faces cannot be extended to close the gap")
+    record(operation)
     from ..topology import Topology
 
     result = operation.Shape()
@@ -132,7 +134,9 @@ def _sew_into(shape: TopoDS_Shape, face: TopoDS_Shape) -> OpResult:
     builder.MakeCompound(pair)
     builder.Add(pair, shape)
     builder.Add(pair, face)
-    parts = list(_children(BRepBuilderAPI_Copy(pair, True, False).Shape()))
+    copied = BRepBuilderAPI_Copy(pair, True, False)
+    record_copy(copied, pair)
+    parts = list(_children(copied.Shape()))
     sewing = BRepBuilderAPI_Sewing(1e-4)
     for part in parts:
         sewing.Add(part)
@@ -142,7 +146,9 @@ def _sew_into(shape: TopoDS_Shape, face: TopoDS_Shape) -> OpResult:
     if shells.More() and not result.IsNull():
         shell = TopoDS.Shell(shells.Current())
         if is_valid(shell):
-            solid = BRepBuilderAPI_MakeSolid(shell).Solid()
+            made = BRepBuilderAPI_MakeSolid(shell)
+            record(made)
+            solid = made.Solid()
             if is_valid(solid) and _volume(solid) > 0:
                 return finish(solid)
     if result.IsNull() or not is_valid(result):
@@ -173,6 +179,7 @@ def combine(shape: TopoDS_Shape, other: TopoDS_Shape, mode: str, offset: gp_Vec 
         common.Build()
         if not common.IsDone() or common.Shape().IsNull():
             raise OperationError("The shapes do not intersect")
+        record(common)
         result = common.Shape()
     else:
         result = _combine(shape, other, fuse=mode == "union")

@@ -8,6 +8,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
+from .facehistory import record
 from .ops import OpResult, _boolean, _follow, _volume_of, regroup, solids_of, unify_result
 from .opserrors import MIN_DISTANCE, OperationError
 from .opsgeom import planar_normal, pull_direction
@@ -155,6 +156,7 @@ def _curved_prism(face: TopoDS_Face, distance: float) -> tuple[TopoDS_Shape, Top
     if not offset.IsDone() or offset.Shape().ShapeType() != TopAbs_SOLID:
         raise OperationError("This curved face can't be pushed or pulled along its surface (the offset failed)")
     solid = offset.Shape()
+    record(offset)
     moved = list(offset.Modified(face))
     return solid, (moved[0] if moved else solid)
 
@@ -199,6 +201,7 @@ def _push_pull(
         prism.Build()
         if not prism.IsDone():
             raise OperationError("Could not build extrusion")
+        record(prism)
         prisms.append(prism.Shape())
         moved_faces.append(prism.LastShape())
     if len(prisms) == 1:

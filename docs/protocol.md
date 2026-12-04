@@ -129,8 +129,9 @@ A tool can declare on-screen manipulators (gizmos), one per parameter, by overri
 
 See `core/src/pliable/tools.py` (the module docstring and `PushPull`). Declare `id`, `label`, `description`, `accepts`, `params`, optionally `applies`, and implement `run(topology, selection, values, preview)` returning an `OpResult` (new shape plus the faces the selection should follow). Decorate with `@register`; the protocol, validation and applicability checks need nothing else.
 
-**Keep the face history.** Faces are planned to keep persistent names across edits, worked out from OCCT's record of where each face went. Every tool that changes a body must keep that record possible:
+**Keep the face history.** Faces are planned to keep persistent names across edits, worked out from OCCT's record of where each face went. On a commit, `Tool.execute` traces that record into `OpResult.history`, a `BRepTools_History` from the input's faces to the result's (`facehistory.py`). Every tool that changes a body must keep that record possible:
 - Build the result with OCCT operations that record history (booleans, fillets, offsets, transforms), through the shared helpers where one fits (`ops._boolean`, `ops.fillet_chamfer`, `finish` in `shared/solids.py`). Do not rebuild a body from new faces when an operation can modify it.
+- Hand every OCCT operation whose result the tool uses, and that no shared helper ran, to `facehistory.record(maker)` (a `BRepBuilderAPI_Copy` to `facehistory.record_copy(copy, source)`). The shared helpers and the face merge already do this.
 - A tool that moves whole bodies reports the transform in `OpResult.moved`.
 - A tool that replaces a face with one the user would call the same face (a push/pull cap, a resized hole's bore) says so in its docstring. These tools will need to name the replacement once the runner carries history.
 - Check a new tool with `uv run python scripts/history_coverage.py <tool id>` from `core/`: `untraced` must be 0, and `in_lost` must be 0 unless the tool reports `moved`.

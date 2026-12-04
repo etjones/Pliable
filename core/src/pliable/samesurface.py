@@ -15,6 +15,7 @@ from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeFace
 from OCP.BRepGProp import BRepGProp, BRepGProp_Face
+from OCP.BRepTools import BRepTools_History
 from OCP.collections import HSequence_TopoDS_Shape
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
@@ -28,6 +29,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Iterator, TopoDS_Shape
 
+from .facehistory import Copied
 from .mergelimits import CONNECT_LENGTH, MERGE_ANGLE, MERGE_LENGTH, MERGE_RELATIVE, PARALLEL
 from .topology import Topology
 from .validity import is_valid
@@ -280,10 +282,11 @@ def _measures_of(solids: list[TopoDS_Shape], positions: list[int]):
 class Merged:
     """The result of `merge_same_surface`: the new shape and a way to find where old faces, edges and vertices went."""
 
-    def __init__(self, shape: TopoDS_Shape, context: ShapeBuild_ReShape, groups: list[list[TopoDS_Face]], counts: list[list[list]], copy: BRepBuilderAPI_Copy):
+    def __init__(self, shape: TopoDS_Shape, context: ShapeBuild_ReShape, groups: list[list[TopoDS_Face]], counts: list[list[list]], copy: BRepBuilderAPI_Copy, source: TopoDS_Shape):
         self.shape = shape
         self._context = context
         self._copy = copy  # the merge worked on this copy of the input; items of the input are found in it first
+        self._source = source  # that input
         self._merged = []  # (member face, its group's first face)
         self._inside = []  # edges that went with the merge
         for group, count in zip(groups, counts):
@@ -305,6 +308,16 @@ class Merged:
             if not mapped.IsNull() and self._contains(mapped):
                 found.append(mapped)
         return found
+
+    def makers(self) -> list:
+        """The kernel operations of this merge for the face history (facehistory.py): the copy, the reshape, and each
+        group's faces made into the group's one face (the reshape records the others as removed)."""
+        groups = BRepTools_History()
+        for member, first in self._merged:
+            face = self._context.Apply(first.Oriented(TopAbs_FORWARD))
+            if not face.IsNull() and not member.IsSame(face):
+                groups.AddModified(member, face)
+        return [Copied(self._copy, self._source), self._context, groups]
 
     def _contains(self, item) -> bool:
         kind = item.ShapeType()
@@ -374,7 +387,7 @@ def merge_same_surface(shape: TopoDS_Shape, changed: frozenset | None = None) ->
             base = _measures(shape)
         if abs(volume - base[0]) > MERGE_RELATIVE * abs(base[0]) or abs(area - base[1]) > MERGE_RELATIVE * base[1]:
             return None
-        return Merged(result, context, done, counts, copy)
+        return Merged(result, context, done, counts, copy, shape)
 
     merged = attempt(groups)
     if merged is None and len(groups) > 1:

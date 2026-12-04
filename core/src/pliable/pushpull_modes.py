@@ -14,6 +14,7 @@ from OCP.gp import gp_Trsf, gp_Vec
 from OCP.TopAbs import TopAbs_COMPOUND
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Iterator
 
+from .facehistory import record
 from .ops import (
     MIN_DISTANCE,
     OperationError,
@@ -75,6 +76,7 @@ def _prism(start, vector) -> tuple:
     prism.Build()
     if not prism.IsDone():
         raise OperationError("Could not build extrusion")
+    record(prism)
     return prism.Shape(), prism.LastShape()
 
 
@@ -95,7 +97,9 @@ def _parts(faces, distance: float, symmetric: bool, direction, mode: str, flip: 
         elif mode == "new":  # both sides additive: one body spanning the face's plane
             trsf = gp_Trsf()
             trsf.SetTranslation(gp_Vec(normal).Multiplied(-distance))
-            start = BRepBuilderAPI_Transform(f, trsf, True).Shape()
+            shifted = BRepBuilderAPI_Transform(f, trsf, True)
+            record(shifted)
+            start = shifted.Shape()
             prism, cap = _prism(start, gp_Vec(normal).Multiplied(2 * distance))
             parts.append(_Part(prism, cap, "new"))
         else:  # both sides do what the drag direction does: a pull adds on both sides, a push cuts on both (swapped by flip)

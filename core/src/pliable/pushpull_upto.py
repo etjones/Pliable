@@ -14,6 +14,7 @@ from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator
 from OCP.gp import gp_Pnt
 
+from .facehistory import record
 from .ops import OperationError, OpResult, _boolean, _contains, _faces_of, _follow, planar_normal, pull_direction, solids_of, unify_result
 from .opserrors import MIN_DISTANCE
 from .subshapes import sub_shapes
@@ -62,6 +63,7 @@ def _clip(prism, face, origin, normal):
     common = BRepAlgoAPI_Common(prism, half)
     if not common.IsDone() or common.Shape().IsNull():
         raise OperationError("Up to face: could not end the pad on the target face")
+    record(common)
     clipped = common.Shape()
     cap = None
     for candidate in _faces_of(clipped):

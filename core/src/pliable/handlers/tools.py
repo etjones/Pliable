@@ -6,6 +6,7 @@ from OCP.BRep import BRep_Builder
 from OCP.TopoDS import TopoDS_Compound
 
 from .. import diagnostics, dimedit, interaction, pinneddims, recipes
+from ..facehistory import chained, recording, traced
 from ..measure import measure
 from ..mergememo import carry_memo
 from ..mirrormode import mirror_result
@@ -118,14 +119,18 @@ class ToolHandlers:
             raise
         self.last_tool["ok"] = True
         if document.mirror and not result.moved:
-            result = mirror_result(topology.shape, result, document.mirror["plane"])
+            with recording() as made:
+                mirrored = mirror_result(topology.shape, result, document.mirror["plane"])
+            if mirrored is not result and result.history is not None:
+                mirrored.history = chained(result.history, traced(result.shape, mirrored.shape, made))  # the repeated change's faces too
+            result = mirrored
         timings = {"opMs": _ms(start)}
         body_kind, ordered = tool.body_kind, tool.keeps_body_order
         change = self._recipe_change(tool, topology, selection, request.get("params") or {}, result)
         names = copy_namer(topology, result) if result.copies else None  # a Copy run: the new bodies are named like Duplicate names them
         pinned_before = document.pinned_list()
         pinned_dims = pinneddims.follow(topology, document.preview(result.shape, body_kind, ordered, change=change, names=names), result, pinned_before) if pinned_before else []
-        target = document.commit(result.shape, body_kind, ordered, names=names, change=change, pinned=pinned_dims if pinned_before else None) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
+        target = document.commit(result.shape, body_kind, ordered, names=names, change=change, pinned=pinned_dims if pinned_before else None, history=result.history) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
         target.merged = result.merged
         if was_merged:
             carry_memo(topology, target)

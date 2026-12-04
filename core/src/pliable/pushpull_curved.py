@@ -18,6 +18,7 @@ from OCP.TopAbs import TopAbs_IN
 from OCP.TopoDS import TopoDS
 from OCP.gp import gp_Dir, gp_Lin, gp_Pln, gp_Pnt, gp_Pnt2d
 
+from .facehistory import record
 from .ops import OperationError, _faces_of, planar_normal, pull_direction
 from .opserrors import MIN_DISTANCE
 from .validity import is_valid
@@ -79,6 +80,7 @@ def pad_to_curved_face(shape, face, target, direction) -> tuple:
         raise OperationError("Up to face: could not end the pad on the target face")
     cut = BRepAlgoAPI_Cut(feature.Shape(), shape)
     pad = cut.Shape() if cut.IsDone() else None
+    record(feature, cut)
     if pad is None or pad.IsNull() or not (area * min(reaches) * (1 - VOLUME_SLACK) <= volume_of(pad) <= area * max(reaches) * (1 + VOLUME_SLACK)):
         raise OperationError("Up to face: could not end the pad on the target face")
     kind = BRepAdaptor_Surface(target).GetType()
