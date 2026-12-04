@@ -18,7 +18,7 @@ def make_ready(app: DesktopApp) -> None:
 
 def add_a_box(app: DesktopApp) -> None:
     """One edit to the model, made with the page's own buttons."""
-    app.press("Add box")
+    app.press("Primitives")  # the box is its first mode, with values of its own
     app.press("Apply")
     wait_until(lambda: app.has_button("▾ Bodies 2"), "the second body in the list")
 
