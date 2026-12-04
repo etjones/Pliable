@@ -6,6 +6,7 @@ import zipfile
 import pytest
 
 from pliable import projectfile
+from pliable.ops import planar_normal
 from pliable.autosave import Autosaver
 from pliable.server import RequestError, Session
 
@@ -107,3 +108,124 @@ def test_a_refused_project_file_shows_in_the_diagnostics():
     report = session.handle({"type": "diagnostics"})["report"]
     assert report["lastTool"]["tool"] == "open_project" and not report["lastTool"]["ok"]
     assert "not a Pliable project file" in report["lastTool"]["error"]
+
+
+def x_face(session: Session, sign: int) -> int:
+    return next(i for i, f in session.document.current.faces() if planar_normal(f) is not None and planar_normal(f).X() * sign > 0.5)
+
+
+def pin_width(session: Session) -> None:
+    session.handle({"type": "pin_add", "selection": {"faces": [x_face(session, -1), x_face(session, 1)]}})
+
+
+def assert_width_is_followed(session: Session) -> None:
+    """A pull of an end takes the pinned dimension along; the pull is undone again."""
+    h = header(session.handle({"type": "tool_commit", "tool": "push_pull", "selection": {"faces": [x_face(session, 1)]}, "params": {"distance": 5}}))
+    assert h["pinned"][0]["value"] == pytest.approx(45)
+    session.handle({"type": "undo"})
+
+
+def test_save_then_open_round_trips_pinned_dimensions_and_they_still_follow():
+    session = built_session()
+    pin_width(session)
+    before = session.document.pinned_list()
+    saved = session.handle({"type": "save_project"})
+    other = Session()
+    h = header(other.handle({"type": "open_project", "data": saved["data"]}))
+    assert other.document.pinned_list() == before
+    assert h["pinned"][0]["intact"] and h["pinned"][0]["value"] == pytest.approx(40)
+    assert_width_is_followed(other)
+    # pinned dimension ids stay unique after the load
+    assert other.document.new_pin_id() == before[0]["id"] + 1
+
+
+def rewritten(data: bytes, change) -> bytes:
+    """The project file with `change` applied to its manifest."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(out, "w") as w:
+        manifest = json.loads(z.read("project.json"))
+        change(manifest)
+        w.writestr("project.json", json.dumps(manifest))
+        w.writestr("model.brep", z.read("model.brep"))
+    return out.getvalue()
+
+
+def test_a_file_saved_before_pinned_dimensions_existed_opens_with_none():
+    def strip(manifest: dict) -> None:
+        del manifest["objects"]["pinned_dimensions"], manifest["objects"]["pinned_dimension_next"]
+
+    old = rewritten(base64.b64decode(built_session().handle({"type": "save_project"})["data"]), strip)
+    other = Session()
+    other.handle({"type": "open_project", "data": base64.b64encode(old).decode()})
+    assert other.document.pinned_list() == [] and other.document.new_pin_id() == 1
+
+
+def test_a_damaged_pinned_dimension_refuses_the_file():
+    session = built_session()
+    pin_width(session)
+
+    def damage(manifest: dict) -> None:
+        del manifest["objects"]["pinned_dimensions"][0]["ends"][1]
+
+    bad = rewritten(base64.b64decode(session.handle({"type": "save_project"})["data"]), damage)
+    with pytest.raises(RequestError, match="damaged"):
+        Session().handle({"type": "open_project", "data": base64.b64encode(bad).decode()})
+
+
+def test_autosave_brings_back_pinned_dimensions_on_every_undo_step(tmp_path):
+    saver = Autosaver(tmp_path)
+    session = Session(saver)
+    session.handle({"type": "open_demo", "name": "block"})
+    pin_width(session)
+    session.handle({"type": "tool_commit", "tool": "move_body", "selection": {"bodies": [1]}, "params": {"dx": 7}})
+    before = session.document.pinned_list()
+    saver.flush()
+    die(saver)  # the core is killed
+    restarted = Session(Autosaver(tmp_path))
+    restarted.handle({"type": "restore_session"})
+    assert restarted.document.pinned_list() == before
+    assert_width_is_followed(restarted)
+    restarted.handle({"type": "undo"})
+    assert sorted(end["origin"][0] for end in restarted.document.pinned_list()[0]["ends"]) == pytest.approx([-20, 20])
+    restarted.handle({"type": "undo"})
+    assert restarted.document.pinned_list() == []
+
+
+PICTURE = projectfile.PNG_SIGNATURE + b"the rest of a small picture"
+
+
+def saved_with(session: Session, thumbnail: bytes | str | None) -> bytes:
+    request: dict = {"type": "save_project"}
+    if thumbnail is not None:
+        request["thumbnail"] = thumbnail if isinstance(thumbnail, str) else base64.b64encode(thumbnail).decode()
+    return base64.b64decode(session.handle(request)["data"])
+
+
+def test_save_stores_the_picture_the_page_sends_and_open_ignores_it():
+    session = built_session()
+    data = saved_with(session, PICTURE)
+    assert projectfile.thumbnail(data) == PICTURE
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert sorted(z.namelist()) == ["model.brep", "project.json", "thumbnail.png"]
+    other = Session()
+    other.handle({"type": "open_project", "data": base64.b64encode(data).decode()})
+    assert state_of(other) == state_of(session)
+    assert projectfile.thumbnail(saved_with(other, None)) is None, "a save without a picture keeps no old one"
+
+
+def test_autosave_and_a_save_without_a_picture_store_none():
+    session = built_session()
+    assert projectfile.thumbnail(saved_with(session, None)) is None
+    assert projectfile.thumbnail(projectfile.pack(session.document.to_project())) is None
+
+
+@pytest.mark.parametrize("thumbnail, why", [
+    (b"GIF89a not a png", "not a PNG"),
+    (projectfile.PNG_SIGNATURE + bytes(projectfile.THUMBNAIL_LIMIT), "too large"),
+    ("not base64 !!", None),
+])
+def test_save_refuses_a_picture_that_is_not_a_small_png(thumbnail: bytes | str, why: str | None):
+    session = built_session()
+    with pytest.raises(RequestError, match=why):
+        saved_with(session, thumbnail)
+    assert projectfile.thumbnail(saved_with(session, PICTURE)) == PICTURE, "the next save still works"

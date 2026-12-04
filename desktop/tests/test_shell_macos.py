@@ -18,7 +18,7 @@ def make_ready(app: DesktopApp) -> None:
 
 def add_a_box(app: DesktopApp) -> None:
     """One edit to the model, made with the page's own buttons."""
-    app.press("Add box")
+    app.press("Primitives")  # the box is its first mode, with values of its own
     app.press("Apply")
     wait_until(lambda: app.has_button("▾ Bodies 2"), "the second body in the list")
 
@@ -112,3 +112,47 @@ def test_a_saved_project_is_written_and_quitting_then_does_not_ask(may_take_focu
     ask_to_quit(app)
     app.wait_for_exit()
 
+
+
+def test_save_as_in_the_file_menu_asks_where_to_save(app: DesktopApp, save_folder: Path) -> None:
+    make_ready(app)
+    app.choose("File", "Save As…")
+    app.wait_for_sheet("Save")
+    app.answer_sheet("Cancel")
+    assert not list(save_folder.iterdir())
+
+
+def test_save_writes_over_the_project_file_without_asking_again(may_take_focus: None, app: DesktopApp, save_folder: Path) -> None:
+    make_ready(app)
+    app.choose("File", "Save")
+    app.wait_for_sheet("Save")
+    app.bring_forward()  # the panel's Save button is disabled while another program is in front
+    app.answer_sheet("Save")
+    wait_until(lambda: any(path.suffix == ".plbl" and path.stat().st_size > 0 for path in save_folder.iterdir()), "the project file")
+    (project,) = save_folder.iterdir()
+    wait_until(lambda: any(title.startswith(project.name + " - Pliable ") for title in app.window_titles()), "the file's name in the window title")
+    first = project.stat().st_mtime_ns
+    app.choose("File", "Save")
+    wait_until(lambda: project.stat().st_mtime_ns != first, "the project file to be written again")
+    assert app.sheet() is None
+    assert [path.name for path in save_folder.iterdir()] == [project.name]
+    app.choose("File", "Save As…")
+    app.wait_for_sheet("Save")
+    app.answer_sheet("Cancel")
+    ask_to_quit(app)
+    app.wait_for_exit()
+
+
+def test_new_with_unsaved_work_asks_to_save_it_first(app: DesktopApp) -> None:
+    make_ready(app)
+    app.press("XY")
+    wait_until(lambda: app.has_button("Finish sketch"), "the sketch to open")
+    app.choose("File", "New")
+    wait_until(lambda: app.has_button("Close Anyway"), "the question about unsaved work")
+    app.press("Cancel")
+    wait_until(lambda: not app.has_button("Close Anyway"), "the question to close")
+    assert app.has_button("Finish sketch")
+    app.choose("File", "New")
+    wait_until(lambda: app.has_button("Close Anyway"), "the question about unsaved work")
+    app.press("Close Anyway")
+    wait_until(lambda: not app.has_button("Finish sketch"), "the new project")

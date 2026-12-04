@@ -129,14 +129,19 @@ def _body_extent(shape, info: HoleInfo, offset: gp_Vec | None = None) -> tuple[f
     return max(0.0, -min(along)), max(0.0, max(along))
 
 
+def hole_cutter(shape, info: HoleInfo, offset: gp_Vec | None = None, **changes):
+    """The solid that cuts this hole into `shape` with changes (`diameter`, `depth`, `through`, `stages`, `start`), moved by
+    `offset`: a little longer than the hole at its open ends, so the cut is clean."""
+    size = max(info.pass_length, info.depth, info.diameter)
+    margin = 0.01 * size + 1e-3
+    behind, beyond = _body_extent(shape, info, offset)
+    return _revolved(info, hole_profile(info, margin, behind=behind, beyond=beyond, **changes), offset)
+
+
 def rebuild_hole(shape, info: HoleInfo, offset: gp_Vec | None = None, **changes):
     """The model with this hole filled and cut again with changes (`diameter`, `depth`, `through`, `stages`, `start`) and moved
     by `offset`. Returns the new shape (not yet unified)."""
     from .shared.solids import _combine
 
-    size = max(info.pass_length, info.depth, info.diameter)
-    margin = 0.01 * size + 1e-3
     filled = _combine(shape, _revolved(info, hole_profile(info, 0.0)), fuse=True)
-    behind, beyond = _body_extent(shape, info, offset)
-    new = _revolved(info, hole_profile(info, margin, behind=behind, beyond=beyond, **changes), offset)
-    return _combine(filled, new, fuse=False)
+    return _combine(filled, hole_cutter(shape, info, offset, **changes), fuse=False)

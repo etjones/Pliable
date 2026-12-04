@@ -55,6 +55,7 @@ test("the switches show their own fields and nothing else", () => {
   assert.ok(hiddenFields("new", off).includes("bore_diameter") && hiddenFields("new", off).includes("thread_size"));
   assert.ok(hiddenFields("new", off).includes("dx") && !hiddenFields("hole", off).includes("dx"));
   assert.ok(hiddenFields("hole", off).includes("offset_u"));
+  assert.ok(hiddenFields("hole", off).includes("copy") && hiddenFields("new", off).includes("copy")); // the Apply to row sets it
   const on = { counterbore: 1, countersink: 1, thread: 1, depth: 0, thread_size: 0, bore_end: 0, sink_end: 1 };
   const hidden = hiddenFields("new", on);
   assert.ok(!hidden.includes("bore_diameter") && !hidden.includes("sink_angle") && !hidden.includes("thread_pitch") && !hidden.includes("sink_end"));

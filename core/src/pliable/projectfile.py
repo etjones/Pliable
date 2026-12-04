@@ -2,8 +2,11 @@
 
 Layout (format 1):
   project.json  {"kind": "pliable-project", "format": 1, "name": ..., "model": "model.brep",
-                 "objects": {"bodies": [...], "sketches": [...], "sketch_next": n, ...future types...}}
+                 "objects": {"bodies": [...], "sketches": [...], "sketch_next": n, "pinned_dimensions": [...],
+                             ...future types...}}
   model.brep    the whole model as one native BREP compound
+  thumbnail.png a picture of the model (optional: written by Save project when the page sends one, never by autosave;
+                file managers show it, and nothing here reads it back)
 
 `objects` is an open map from an object type to its data. Types this release does not know are
 kept as they are (`Project.other`) and written back, so a file made by a newer release loses
@@ -23,12 +26,16 @@ from OCP.BRepTools import BRepTools
 from OCP.TopoDS import TopoDS_Shape
 
 from . import bodies as body_ids
+from . import pinneddims
 from .bodies import BodyState
 
 FORMAT = 1
 KIND = "pliable-project"
 EXTENSION = ".plbl"
-KNOWN_OBJECTS = ("bodies", "sketches", "sketch_next", "datums", "datum_next", "mirror")  # the rest of `objects` is carried through untouched
+THUMBNAIL = "thumbnail.png"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+THUMBNAIL_LIMIT = 2 * 1024 * 1024  # bytes; a 512 px picture of a model is some tens of kilobytes
+KNOWN_OBJECTS = ("bodies", "sketches", "sketch_next", "datums", "datum_next", "mirror", "pinned_dimensions", "pinned_dimension_next")  # the rest of `objects` is carried through untouched
 
 
 class ProjectFileError(ValueError):
@@ -46,6 +53,8 @@ class Project:
     datum_next: int = 1
     mirror: dict | None = None  # mirror modeling mode: {name, plane} while on
     other: dict = field(default_factory=dict)  # object types this release does not know, kept for saving again
+    pinned: list[dict] = field(default_factory=list)  # pinned dimensions (see pinneddims.py)
+    pinned_next: int = 1
 
 
 def _brep_bytes(shape: TopoDS_Shape) -> bytes:
@@ -74,7 +83,22 @@ def _brep_shape(data: bytes) -> TopoDS_Shape:
         os.unlink(path)
 
 
-def pack(project: Project) -> bytes:
+def checked_thumbnail(data: bytes) -> bytes:
+    """The picture as it may be stored: a PNG file of a sensible size. Anything else is refused."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise ProjectFileError("The picture for the project file is not a PNG image")
+    if len(data) > THUMBNAIL_LIMIT:
+        raise ProjectFileError("The picture for the project file is too large")
+    return data
+
+
+def thumbnail(data: bytes) -> bytes | None:
+    """The picture stored in a packed project, or None when it has none."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return z.read(THUMBNAIL) if THUMBNAIL in z.namelist() else None
+
+
+def pack(project: Project, picture: bytes | None = None) -> bytes:
     objects = dict(project.other)
     objects["bodies"] = project.bodies.to_json()
     objects["sketches"] = project.sketches
@@ -82,11 +106,15 @@ def pack(project: Project) -> bytes:
     objects["datums"] = project.datums
     objects["datum_next"] = project.datum_next
     objects["mirror"] = project.mirror
+    objects["pinned_dimensions"] = project.pinned
+    objects["pinned_dimension_next"] = project.pinned_next
     manifest = {"kind": KIND, "format": FORMAT, "name": project.name, "model": "model.brep", "objects": objects}
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("project.json", json.dumps(manifest))
         z.writestr("model.brep", _brep_bytes(project.shape))
+        if picture is not None:
+            z.writestr(THUMBNAIL, checked_thumbnail(picture), zipfile.ZIP_STORED)  # a PNG is already compressed
     return out.getvalue()
 
 
@@ -104,6 +132,7 @@ def unpack(data: bytes) -> Project:
     objects = manifest.get("objects") or {}
     try:
         bodies = BodyState.from_json(objects["bodies"]) if "bodies" in objects else None
+        pinned = pinneddims.from_json(objects.get("pinned_dimensions"))
         shape = _brep_shape(model)
     except (KeyError, TypeError, ValueError) as e:
         raise ProjectFileError("The project file is damaged") from e
@@ -117,4 +146,6 @@ def unpack(data: bytes) -> Project:
         int(objects.get("datum_next") or 1),
         objects.get("mirror") or None,
         {k: v for k, v in objects.items() if k not in KNOWN_OBJECTS},
+        pinned,
+        int(objects.get("pinned_dimension_next") or 1),
     )

@@ -20,8 +20,12 @@ function make(applies = true) {
   return { state, toggle, tap };
 }
 
-test("Alt copy applies only to Move/Rotate/Scale where the Apply to row shows", () => {
+test("Alt copy applies only to the tools with an Apply to row, where the row shows", () => {
   assert.equal(altCopyApplies("move_body", true), true);
+  for (const tool of ["hole_features", "move_hole", "edit_boss"]) {
+    assert.equal(altCopyApplies(tool, true), true, tool); // the Hole Editor's and Boss Editor's forms
+    assert.equal(altCopyApplies(tool, false), false, tool); // a new hole being placed
+  }
   assert.equal(altCopyApplies("move_body", false), false); // edges, vertices, several bodies and nothing selected
   assert.equal(altCopyApplies("push_pull", true), false);
   assert.equal(altCopyApplies(null, true), false);

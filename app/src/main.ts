@@ -3,7 +3,8 @@ import { installTimingLog } from "./devtimingpage.ts";
 import { leavePromptDisabled } from "./leaveprompt.ts";
 import * as THREE from "three";
 import { moveHandlesAt } from "./placepick.ts";
-import { applyToVisible } from "./applyto.ts";
+import { applyToKind, applyToVisible, featureApplyToVisible } from "./applyto.ts";
+import { CopyCursor } from "./copycursor.ts";
 import { AltCopyToggle, altCopyApplies } from "./altcopy.ts";
 import { bodyCentres, movedBodies } from "./slide.ts";
 import { PointPicker, ReferenceView } from "./reference.ts";
@@ -42,6 +43,11 @@ import { MeasurePanel, type MeasureReply } from "./measure.ts";
 import { KeyRouter } from "./keyrouter.ts";
 import { HintLine } from "./hints.ts";
 import { exportAs as saveModel, installFileOpening } from "./filesave.ts";
+import { askUnsaved } from "./closeprompt.ts";
+import { takeSavedName } from "./shellsave.ts";
+import { installShellMenu, type FileCommandId, type MenuWindow } from "./shellmenu.ts";
+import { installShellOpen, type OpenWindow } from "./shellopen.ts";
+import { projectPicture } from "./thumbnail.ts";
 import { askApplyOrDiscard, isArrayTool } from "./arrayprompt.ts";
 import { askRestore, dismissRestorePrompt } from "./restoreprompt.ts";
 import { app, bodyView } from "./appstate.ts";
@@ -64,6 +70,7 @@ import { bodiesOf } from "./visibility.ts";
 import { createSelection } from "./selection.ts";
 import { SidePanel } from "./sidepanel.ts";
 import { createModelView } from "./modelview.ts";
+import { createPinnedDims } from "./pinneddimwire.ts";
 import { createItemDrag } from "./itemdrag.ts";
 import { createPushPullCard } from "./pushpullwire.ts";
 import { createHoleEditor, type HoleReply } from "./holeeditorcard.ts";
@@ -73,7 +80,8 @@ import { withoutHelpers } from "./layout.ts";
 import { modeGroupOf, modeGroupTools, modeHeader, MODE_MEMBERS } from "./modetools.ts";
 import { keyNames } from "./platform.ts";
 import { createTestHook } from "./testhook.ts";
-import { hasUnsavedWork, pageTitle } from "./unsaved.ts";
+import { hasUnsavedWork, pageTitle, projectBaseName } from "./unsaved.ts";
+import { type ProjectFile, afterSave, asking, openedFrom, titleName } from "./projectfile.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $("status");
@@ -283,6 +291,8 @@ function setChosenSketch(id: number | null) {
 let sketchMove: number | null = null;
 /** "Alt: copy on" or "Alt: copy off", kept on the status line while the tool stays open (altcopy.ts). */
 let altCopyNote = "";
+/** The system's copy cursor over the 3D view while the open form's Apply to choice is Copy (copycursor.ts). */
+const copyCursor = new CopyCursor($("viewport"));
 
 /** Open Move/Rotate for a sketch: the region pick that led here is taken out of the model first, then the same arrows and rings move the sketch. */
 async function openSketchMove(tool: ToolInfo, id: number, surface: Surface) {
@@ -630,6 +640,7 @@ const { setSelection, selectionPayload, mappedSelection, showReadout } = createS
   get toolPanel() { return toolPanel; },
   get bodyList() { return bodyList; },
   renderChips, renderToolbar, renderSketchBar, settleOpenArray, dropPendingProfile, setChosenSketch, pickRow, refreshSelectionHandles, logOnce,
+  decorateMeasured: (dims) => pinnedDims.decorateMeasured(dims),
   selectionSettled() {
     const tool = waitingTool.take(fitsSelection); // the selection now fits the tool chosen before it
     if (tool) armTool(tool, "drawer");
@@ -653,7 +664,14 @@ const { show, syncHistoryButtons, setCommitted } = createModelView({
   onSketches: (list) => onSketches(list),
   onDatums: (list, mirror) => onDatums(list, mirror),
   setChosenSketch, setSelection,
+  onPinned: (pinned) => pinnedDims.onPinned(pinned),
   onHistoryChange: () => syncTitle(),
+});
+const pinnedDims = createPinnedDims({
+  overlay: dimensionOverlay,
+  request: (kind, args) => keptRequest(kind, args),
+  selection: () => selectionPayload(app.currentSels),
+  hidden: () => sketch.active,
 });
 
 async function load(name: string) {
@@ -723,7 +741,8 @@ viewport.onHoverBody = (id) => bodyList.setHovered(id);
 function centreRequest(face: number, o: { x: number; y: number; z: number }) {
   const tool = tools.find((t) => t.id === "move_hole");
   if (!tool) return null;
-  return { tool: tool.id, selection: selectionPayload(expand(tool, [{ kind: "face", id: face }])), params: { dx: o.x, dy: o.y, dz: o.z } };
+  const copy = applyToKind(toolPanel.openToolId) === "hole" && toolPanel.applyToCopy ? 1 : 0; // the Hole Editor's Apply to: Copy holds for a center dot drag too
+  return { tool: tool.id, selection: selectionPayload(expand(tool, [{ kind: "face", id: face }])), params: { dx: o.x, dy: o.y, dz: o.z, copy } };
 }
 installHoleCentreMove({
   viewport,
@@ -836,6 +855,14 @@ viewport.fitInsets = () => {
   return { top: strip.height > 0 ? Math.max(0, strip.bottom - view.top + 8) : 0, right: 0, bottom: 0, left: 0 };
 };
 
+/** New, Open, Save and Save As: run by their keys and by the desktop app's File menu. */
+const fileCommands: Record<FileCommandId, () => void> = {
+  "file.new": () => $("newproject").click(),
+  "file.open": () => $("openproject").click(),
+  "file.save": () => void saveProject(),
+  "file.saveAs": () => void saveProject(true),
+};
+installShellMenu(window as MenuWindow, fileCommands);
 // Keyboard shortcuts: one router applies the policy in keys.ts (engagement, blur, repeat, entry, sketch) and runs these.
 const keys = new KeyRouter({
   viewport: $("viewport"),
@@ -858,6 +885,7 @@ const keys = new KeyRouter({
     "display.showAll": () => setVisibility("show"),
     "history.undo": () => void history("undo"),
     "history.redo": () => void history("redo"),
+    ...fileCommands,
     "sketch.smartDimension": () => sketch.chooseConstraint("Dimension"),
     ...Object.fromEntries(SKETCH_TOOL_KEYS.map((k) => [k.id, () => sketch.selectTool(nextToolForKey(k, sketch.activeTool, keyLastTool(k)))])),
     ...Object.fromEntries(SKETCH_CONSTRAINT_KEYS.map((k) => [k.id, () => (statefulGroupOf(k.constraint) ? void pressSlotKey(sketch, k.constraint) : sketch.chooseConstraint(k.constraint))])),
@@ -881,17 +909,24 @@ const PAGE_TITLE = document.title;
 const unsavedWork = () => hasUnsavedWork({ canUndo: app.modelHistory.undo, sketchOpen: sketch.active, state: app.modelState, saved: app.savedState });
 /** The title carries a mark while there is unsaved work; the desktop shell reads it to ask before it quits. */
 function syncTitle() {
-  const title = pageTitle(PAGE_TITLE, unsavedWork());
+  const title = pageTitle(PAGE_TITLE, unsavedWork(), titleName(projectFile));
   if (document.title !== title) document.title = title;
+}
+/** The project file the model was opened from or last saved to. The title names it once the desktop shell has written it. */
+let projectFile: ProjectFile = openedFrom(null);
+function setProjectFile(file: ProjectFile) {
+  projectFile = file;
+  syncTitle();
 }
 window.addEventListener("beforeunload", (e) => {
   if (leavePromptDisabled(import.meta.env.DEV, location.search)) return;
   if (unsavedWork()) e.preventDefault();
 });
 
-installFileOpening(
+const fileOpening = installFileOpening(
   {
-    core, status, hasEdits: () => app.modelHistory.undo || sketch.active, setCommitted: (mesh, frame) => setCommitted(mesh as MeshData, frame),
+    core, status, closeCurrent, setCommitted: (mesh, frame) => setCommitted(mesh as MeshData, frame),
+    documentReplaced: (project) => setProjectFile(openedFrom(project)),
     endTool: () => {
       if (toolPanel.isOpen) toolPanel.close(false); // an open tool form would be applied to the new model by the selection reset
       armedTool = null;
@@ -904,17 +939,40 @@ installFileOpening(
   { open: $("open"), openAsNew: $("openasnew"), openProject: $("openproject"), newProject: $("newproject") },
   { step: fileInput, project: $("projectfile") as HTMLInputElement },
 );
+/** Call once the page has its first model: project files from the desktop shell are opened from then on. */
+const shellFilesReady = installShellOpen(window as OpenWindow, (name, data) => void fileOpening.openProject(name, data));
 
 /** Ask the core for the model in a file format and save it through the browser. */
 const exportAs = (request: string, extension: string, params: Record<string, unknown> = {}) => saveModel(core, status, loadedSample || "model", request, extension, params);
 
 $("export").addEventListener("click", () => exportAs("export_step", "step"));
-/** Save the project, and remember the state that was saved so leaving does not ask about it again. */
-async function saveProject() {
+/** Save the project, and remember the state that was saved so leaving does not ask about it again. In the desktop app a
+ *  project that the shell has written to a file is written over that file without asking; `ask` (Save As) takes the name
+ *  out of the title while saving, which makes the shell ask where to save. */
+async function saveProject(ask = false): Promise<boolean> {
   const state = app.modelState;
-  if (!(await exportAs("save_project", "plbl"))) return;
+  const before = projectFile;
+  const during = ask ? asking(before) : before;
+  setProjectFile(during);
+  const picture = projectPicture(viewport); // drawn now: the model may change while the save dialog is open
+  const saved = await saveModel(core, status, projectBaseName(before.name, loadedSample || "model"), "save_project", "plbl", picture ? { thumbnail: picture } : {}, before.name !== null);
+  const savedAs = takeSavedName();
+  if (projectFile !== during) return saved; // another model took this one's place while the save dialog was open
+  if (!saved) {
+    setProjectFile(before);
+    return false;
+  }
   app.savedState = state;
-  syncTitle();
+  setProjectFile(afterSave(before, ask, savedAs));
+  return true;
+}
+/** Close the current model so another can take its place. Unsaved work asks first: save it (the model is closed only once
+ *  it is saved), close anyway, or cancel. With nothing unsaved there is no question. False when the model stays. */
+async function closeCurrent(): Promise<boolean> {
+  if (!unsavedWork()) return true;
+  const answer = await askUnsaved();
+  if (answer === "save") return saveProject();
+  return answer === "discard";
 }
 $("saveproject").addEventListener("click", () => saveProject());
 const exportCad = $("exportcad") as HTMLSelectElement;
@@ -935,12 +993,13 @@ exportMesh.addEventListener("change", () => {
   if (format) void exportMeshAs(format);
 });
 
-select.addEventListener("change", () => {
+select.addEventListener("change", async () => {
   const name = select.value;
   select.value = ""; // back to the prompt, so any sample (the first too) can be chosen again
   if (!name) return;
-  if (app.modelHistory.undo && !window.confirm("Opening a sample model replaces the current model and its undo history. Continue?")) return;
+  if (!(await closeCurrent())) return;
   loadedSample = name;
+  setProjectFile(openedFrom(null));
   load(name).catch((e) => (status.textContent = e.message));
 });
 
@@ -1360,7 +1419,8 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
   },
   tools: () => listedTools(),
   gizmoCenter: () => viewport.manipulator.items.find((i) => i.info.param === "dx")?.info.anchor ?? null,
-  applyToAvailable: () => applyToVisible(app.currentSels, movableSketch() !== null, bodyList.order.length),
+  applyToAvailable: (toolId) => (applyToKind(toolId) === "body" ? applyToVisible(app.currentSels, movableSketch() !== null, bodyList.order.length) : featureApplyToVisible(toolId, holeEditor.placingNew(toolId))),
+  applyToChanged: () => copyCursor.set(toolPanel.isOpen && toolPanel.applyToCopy),
   scaleAvailable: () => !app.currentSels.some((s) => s.kind === "edge") && movableSketch() === null,
   cardHeader: (tool) => holeEditor.header(tool),
   cardForm: (tool, values, changed) => holeEditor.form(tool, values, changed),
@@ -1528,6 +1588,7 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
   cancelEyedrop,
   changed: () => {
     if (toolPanel.isOpen) pushPullCard.close(); // another tool's form takes the card's place
+    copyCursor.set(toolPanel.isOpen && toolPanel.applyToCopy);
     if (!toolPanel.isOpen) {
       altCopyNote = "";
       pointPicker.cancel(); // a point pick the closed form was waiting for (Apply during Pick destination point) must not stay armed
@@ -1568,7 +1629,7 @@ viewport.handleStartsItemDrag = (info) =>
   !toolPanel.isOpen && selectionHandleTool?.id === "push_pull" && !info.toggle && info.param === dragParam(selectionHandleTool);
 // A bare tap of Alt switches Apply to: Copy on and the next tap off, before or during a Move/Rotate/Scale gizmo drag or while a value is typed on it (altcopy.ts).
 const altCopy = new AltCopyToggle({
-  applies: () => altCopyApplies(toolPanel.openToolId, toolPanel.host.applyToAvailable?.() ?? false),
+  applies: () => altCopyApplies(toolPanel.openToolId, (toolPanel.openToolId !== null && toolPanel.host.applyToAvailable?.(toolPanel.openToolId)) ?? false),
   current: () => toolPanel.applyToCopy,
   set: (copy) => toolPanel.setApplyTo(copy), // what is on at release (or when the typed value is confirmed) stays until the tool applies or closes
   say: (text) => {
@@ -1643,7 +1704,10 @@ connectCore({
   status,
   reconnectButton: document.getElementById("reconnect") as HTMLButtonElement,
   hadModel: () => app.committed !== null,
-  sync: syncWithCore,
+  sync: async (hadModel) => {
+    await syncWithCore(hadModel);
+    shellFilesReady();
+  },
   dropped: () => dismissRestorePrompt(),
 });
 
