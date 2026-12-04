@@ -45,6 +45,7 @@ import { exportAs as saveModel, installFileOpening } from "./filesave.ts";
 import { askUnsaved } from "./closeprompt.ts";
 import { takeSavedName } from "./shellsave.ts";
 import { installShellMenu, type FileCommandId, type MenuWindow } from "./shellmenu.ts";
+import { projectPicture } from "./thumbnail.ts";
 import { askApplyOrDiscard, isArrayTool } from "./arrayprompt.ts";
 import { askRestore, dismissRestorePrompt } from "./restoreprompt.ts";
 import { app, bodyView } from "./appstate.ts";
@@ -937,7 +938,8 @@ async function saveProject(ask = false): Promise<boolean> {
   const before = projectFile;
   const during = ask ? asking(before) : before;
   setProjectFile(during);
-  const saved = await saveModel(core, status, projectBaseName(before.name, loadedSample || "model"), "save_project", "plbl", {}, before.name !== null);
+  const picture = projectPicture(viewport); // drawn now: the model may change while the save dialog is open
+  const saved = await saveModel(core, status, projectBaseName(before.name, loadedSample || "model"), "save_project", "plbl", picture ? { thumbnail: picture } : {}, before.name !== null);
   const savedAs = takeSavedName();
   if (projectFile !== during) return saved; // another model took this one's place while the save dialog was open
   if (!saved) {

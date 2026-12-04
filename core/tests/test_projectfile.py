@@ -107,3 +107,43 @@ def test_a_refused_project_file_shows_in_the_diagnostics():
     report = session.handle({"type": "diagnostics"})["report"]
     assert report["lastTool"]["tool"] == "open_project" and not report["lastTool"]["ok"]
     assert "not a Pliable project file" in report["lastTool"]["error"]
+
+
+PICTURE = projectfile.PNG_SIGNATURE + b"the rest of a small picture"
+
+
+def saved_with(session: Session, thumbnail: bytes | str | None) -> bytes:
+    request: dict = {"type": "save_project"}
+    if thumbnail is not None:
+        request["thumbnail"] = thumbnail if isinstance(thumbnail, str) else base64.b64encode(thumbnail).decode()
+    return base64.b64decode(session.handle(request)["data"])
+
+
+def test_save_stores_the_picture_the_page_sends_and_open_ignores_it():
+    session = built_session()
+    data = saved_with(session, PICTURE)
+    assert projectfile.thumbnail(data) == PICTURE
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert sorted(z.namelist()) == ["model.brep", "project.json", "thumbnail.png"]
+    other = Session()
+    other.handle({"type": "open_project", "data": base64.b64encode(data).decode()})
+    assert state_of(other) == state_of(session)
+    assert projectfile.thumbnail(saved_with(other, None)) is None, "a save without a picture keeps no old one"
+
+
+def test_autosave_and_a_save_without_a_picture_store_none():
+    session = built_session()
+    assert projectfile.thumbnail(saved_with(session, None)) is None
+    assert projectfile.thumbnail(projectfile.pack(session.document.to_project())) is None
+
+
+@pytest.mark.parametrize("thumbnail, why", [
+    (b"GIF89a not a png", "not a PNG"),
+    (projectfile.PNG_SIGNATURE + bytes(projectfile.THUMBNAIL_LIMIT), "too large"),
+    ("not base64 !!", None),
+])
+def test_save_refuses_a_picture_that_is_not_a_small_png(thumbnail: bytes | str, why: str | None):
+    session = built_session()
+    with pytest.raises(RequestError, match=why):
+        saved_with(session, thumbnail)
+    assert projectfile.thumbnail(saved_with(session, PICTURE)) == PICTURE, "the next save still works"

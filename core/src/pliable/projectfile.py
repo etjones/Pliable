@@ -4,6 +4,8 @@ Layout (format 1):
   project.json  {"kind": "pliable-project", "format": 1, "name": ..., "model": "model.brep",
                  "objects": {"bodies": [...], "sketches": [...], "sketch_next": n, ...future types...}}
   model.brep    the whole model as one native BREP compound
+  thumbnail.png a picture of the model (optional: written by Save project when the page sends one, never by autosave;
+                file managers show it, and nothing here reads it back)
 
 `objects` is an open map from an object type to its data. Types this release does not know are
 kept as they are (`Project.other`) and written back, so a file made by a newer release loses
@@ -28,6 +30,9 @@ from .bodies import BodyState
 FORMAT = 1
 KIND = "pliable-project"
 EXTENSION = ".plbl"
+THUMBNAIL = "thumbnail.png"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+THUMBNAIL_LIMIT = 2 * 1024 * 1024  # bytes; a 512 px picture of a model is some tens of kilobytes
 KNOWN_OBJECTS = ("bodies", "sketches", "sketch_next", "datums", "datum_next", "mirror")  # the rest of `objects` is carried through untouched
 
 
@@ -74,7 +79,22 @@ def _brep_shape(data: bytes) -> TopoDS_Shape:
         os.unlink(path)
 
 
-def pack(project: Project) -> bytes:
+def checked_thumbnail(data: bytes) -> bytes:
+    """The picture as it may be stored: a PNG file of a sensible size. Anything else is refused."""
+    if not data.startswith(PNG_SIGNATURE):
+        raise ProjectFileError("The picture for the project file is not a PNG image")
+    if len(data) > THUMBNAIL_LIMIT:
+        raise ProjectFileError("The picture for the project file is too large")
+    return data
+
+
+def thumbnail(data: bytes) -> bytes | None:
+    """The picture stored in a packed project, or None when it has none."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return z.read(THUMBNAIL) if THUMBNAIL in z.namelist() else None
+
+
+def pack(project: Project, picture: bytes | None = None) -> bytes:
     objects = dict(project.other)
     objects["bodies"] = project.bodies.to_json()
     objects["sketches"] = project.sketches
@@ -87,6 +107,8 @@ def pack(project: Project) -> bytes:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("project.json", json.dumps(manifest))
         z.writestr("model.brep", _brep_bytes(project.shape))
+        if picture is not None:
+            z.writestr(THUMBNAIL, checked_thumbnail(picture), zipfile.ZIP_STORED)  # a PNG is already compressed
     return out.getvalue()
 
 

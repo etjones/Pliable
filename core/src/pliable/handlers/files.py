@@ -1,6 +1,7 @@
 """Session methods for reading and writing files: STEP import and combine, project files, CAD and mesh export."""
 
 import base64
+import binascii
 import time
 
 from OCP.gp import gp_Vec
@@ -61,7 +62,12 @@ class FileHandlers:
 
     def _save_project(self, request):
         document = self._require_document()
-        return {"name": document.name, "data": base64.b64encode(projectfile.pack(document.to_project())).decode()}
+        picture = request.get("thumbnail")  # a PNG in base64, drawn by the page; optional
+        try:
+            packed = projectfile.pack(document.to_project(), base64.b64decode(picture, validate=True) if picture else None)
+        except (binascii.Error, ValueError) as e:
+            raise RequestError(str(e)) from e
+        return {"name": document.name, "data": base64.b64encode(packed).decode()}
 
     def _open_project(self, request):
         try:
