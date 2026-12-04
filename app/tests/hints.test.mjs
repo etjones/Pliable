@@ -45,6 +45,7 @@ test("getting started lists six items and shows once while hints are on", async 
   assert.equal(shouldAutoShowGettingStarted({ on: true, dismissed: [] }), true);
   assert.equal(shouldAutoShowGettingStarted({ on: true, dismissed: [GETTING_STARTED_ID] }), false);
   assert.equal(shouldAutoShowGettingStarted({ on: false, dismissed: [] }), false);
+  assert.equal(shouldAutoShowGettingStarted({ on: true, dismissed: [] }, false), false);
 });
 
 
@@ -66,4 +67,12 @@ test("a tip stays after its context ends, until it is dismissed or hints go off"
   assert.equal(stickyTip(tip, idle, { on: false, dismissed: [] }), null);
   assert.equal(stickyTip(tip, { ...idle, sketch: true }, prefs), null);
   assert.equal(stickyTip(null, { ...idle, hasSelection: true }, prefs)?.id, "seethrough");
+});
+
+test("no tip is offered or kept while the startup pop-ups are off", () => {
+  const prefs = { on: true, dismissed: [] };
+  const tip = nextTip({ ...idle, dragging: true }, prefs);
+  assert.equal(stickyTip(tip, idle, prefs, false), null);
+  assert.equal(stickyTip(null, { ...idle, hasSelection: true }, prefs, false), null);
+  assert.equal(stickyTip(null, { ...idle, dragging: true }, prefs, false), null);
 });
