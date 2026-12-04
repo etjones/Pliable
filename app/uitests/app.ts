@@ -1,6 +1,9 @@
 /** Steps the browser tests share: opening the page ready for use, and the common actions done through page controls. */
 import { expect, type Page } from "@playwright/test";
 
+/** Set for a page started with VITE_NO_STARTUP_PROMPTS=1 (app/src/startupprompts.ts): the Getting started card and the tips never open, so there is none to close. */
+const NO_STARTUP_PROMPTS = process.env.VITE_NO_STARTUP_PROMPTS === "1";
+
 /** Open the page with a fresh copy of the bracket sample and close the Getting started card (the alpha notice was read in
  *  firstrun.setup.ts). The core hands a reloaded page its previous session, so the sample is opened again to drop whatever
  *  an earlier test left: its edits and its undo history. */
@@ -8,7 +11,7 @@ export async function openApp(page: Page): Promise<void> {
   page.on("dialog", (dialog) => void dialog.accept()); // replacing an edited model asks first
   await page.goto("/");
   await expect(page.locator("#status")).toContainText(/\d+ faces/);
-  await page.getByRole("button", { name: "Got it" }).click();
+  if (!NO_STARTUP_PROMPTS) await page.getByRole("button", { name: "Got it" }).click();
   await page.locator("#menubtn").click();
   await page.locator("#demo").selectOption("bracket");
   await expect(page.locator("#undo")).toBeDisabled();
@@ -179,7 +182,7 @@ export async function selectFace(page: Page): Promise<FaceSpot> {
   await clickFace(page, first);
   await expect(page.getByRole("button", { name: "Align face" })).toBeVisible();
   // Selecting a face brings up the see-through tip at the bottom of the view, which can cover the face and take the press meant for it; closing it keeps it closed.
-  await page.getByRole("button", { name: "Got it" }).click({ timeout: 3000 }).catch(() => undefined);
+  if (!NO_STARTUP_PROMPTS) await page.getByRole("button", { name: "Got it" }).click({ timeout: 3000 }).catch(() => undefined);
   const now = await clickableFaces(page);
   const still = now.find((f) => f.id === first.id);
   if (still) return still;

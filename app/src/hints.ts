@@ -80,9 +80,9 @@ export function gettingStartedItems(keyText: (id: string) => string): HintItem[]
   ];
 }
 
-/** The card opens by itself once, while hints are on and it has not been closed before. */
-export function shouldAutoShowGettingStarted(prefs: HintPrefs): boolean {
-  return prefs.on && !prefs.dismissed.includes(GETTING_STARTED_ID);
+/** The card opens by itself once, while hints are on and it has not been closed before; never when the startup pop-ups are off (startupprompts.ts). */
+export function shouldAutoShowGettingStarted(prefs: HintPrefs, popups = true): boolean {
+  return popups && prefs.on && !prefs.dismissed.includes(GETTING_STARTED_ID);
 }
 
 export interface HintPrefs {
@@ -130,9 +130,9 @@ export function nextTip(ctx: HintContext, prefs: HintPrefs): Tip | null {
   return tip && !prefs.dismissed.includes(tip.id) ? tip : null;
 }
 
-/** The tip to show: one already on screen stays until the user closes it (or hints go off); otherwise the one the context asks for. */
-export function stickyTip(shown: Tip | null, ctx: HintContext, prefs: HintPrefs): Tip | null {
-  if (!prefs.on) return null;
+/** The tip to show: one already on screen stays until the user closes it (or hints go off); otherwise the one the context asks for. None when the startup pop-ups are off. */
+export function stickyTip(shown: Tip | null, ctx: HintContext, prefs: HintPrefs, popups = true): Tip | null {
+  if (!prefs.on || !popups) return null;
   if (shown && !prefs.dismissed.includes(shown.id)) return ctx.sketch ? null : shown;
   return nextTip(ctx, prefs);
 }
@@ -149,8 +149,10 @@ export class HintLine {
 
   private readonly context: () => HintContext;
   private readonly keyText: (id: string) => string;
+  private readonly popups: boolean;
 
-  constructor(host: HTMLElement, context: () => HintContext, keyText: (id: string) => string) {
+  constructor(host: HTMLElement, context: () => HintContext, keyText: (id: string) => string, popups = true) {
+    this.popups = popups;
     this.host = host;
     this.context = context;
     this.keyText = keyText;
@@ -215,7 +217,7 @@ export class HintLine {
 
   /** First run: open the card once if hints are on. */
   autoShowGettingStarted() {
-    if (shouldAutoShowGettingStarted(this.prefs)) this.showGettingStarted();
+    if (shouldAutoShowGettingStarted(this.prefs, this.popups)) this.showGettingStarted();
   }
 
   setOn(on: boolean) {
@@ -228,7 +230,7 @@ export class HintLine {
   refresh() {
     const ctx = this.context();
     const items = this.prefs.on ? hintItems(ctx, this.mods, this.keyText) : [];
-    const tip = stickyTip(this.tipShown, ctx, this.prefs);
+    const tip = stickyTip(this.tipShown, ctx, this.prefs, this.popups);
     if (tip) this.tipShown = tip;
     else if (!this.prefs.on || (this.tipShown && this.prefs.dismissed.includes(this.tipShown.id))) this.tipShown = null;
     const sig = JSON.stringify([items, tip?.id]);

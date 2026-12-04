@@ -41,6 +41,7 @@ import { SETTING_ENTRIES, createSettingsWindow, onSettingsChange, openSettings, 
 import { MeasurePanel, type MeasureReply } from "./measure.ts";
 import { KeyRouter } from "./keyrouter.ts";
 import { HintLine } from "./hints.ts";
+import { startupPromptsDisabled } from "./startupprompts.ts";
 import { exportAs as saveModel, installFileOpening } from "./filesave.ts";
 import { askApplyOrDiscard, isArrayTool } from "./arrayprompt.ts";
 import { askRestore, dismissRestorePrompt } from "./restoreprompt.ts";
@@ -84,6 +85,7 @@ new MutationObserver(() => {
 }).observe(status, { childList: true, characterData: true, subtree: true });
 const selected = $("selected");
 const DEV = new URLSearchParams(location.search).has("dev"); // ?dev=1 shows triangle counts and timings
+const NO_STARTUP_PROMPTS = startupPromptsDisabled(import.meta.env.DEV, import.meta.env.VITE_NO_STARTUP_PROMPTS); // no alpha notice, Getting started card or tips by themselves
 const latency = $("latency");
 if (!DEV) latency.hidden = true;
 const undoButton = $("undo") as HTMLButtonElement;
@@ -1208,6 +1210,7 @@ const hintLine = new HintLine(
   $("viewport"),
   () => ({ dragging: viewport.dragging || itemDrag.isDragging(), sketch: sketch.active, hasSelection: app.currentSels.length > 0 }),
   (id) => keys.keymap.hint(id),
+  !NO_STARTUP_PROMPTS,
 );
 function renderSketchBar() {
   sketchBar.update();
@@ -1613,7 +1616,7 @@ renderToolbar();
 // Connect to the core, retrying while it is not running and whenever the connection drops (coreconnect.ts).
 /** Everything the page needs from the core after (re)connecting: tools, then the model (kept across a reconnect when the core still holds it). */
 async function syncWithCore(hadModel: boolean) {
-  void showLaunchNotice(core);
+  if (!NO_STARTUP_PROMPTS) void showLaunchNotice(core);
   tools = (await core.request<{ tools: ToolInfo[] }>("list_tools")).tools.filter((t) => !t.hidden);
   tools.push(holeEditorTool(), bossEditorTool()); // the Hole Editor and Boss Editor entries (no tool of their own in the core)
   tools.push(...modeGroupTools(tools)); // one entry per combined tool, its modes being tools of the core

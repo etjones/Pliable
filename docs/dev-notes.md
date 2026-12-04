@@ -18,6 +18,7 @@ Lasting technical notes moved out of `progress.md` so the plan stays short. Read
 6. Node tests strip types only: no TypeScript parameter properties, and imports in files the tests load need the `.ts` extension.
 7. Vite sometimes serves a stale module after files are rewritten by a script; restart `npm run dev` if the browser acts like old code.
 8. Spare-port checking recipe: core on 8805, frontend `VITE_CORE_PORT=8805 npx vite --port 5205`, `PLIABLE_DATA` in temp; stop your servers and close your tab afterwards.
+9. `VITE_NO_STARTUP_PROMPTS=1`, set when the frontend dev server starts, keeps the alpha notice, the Getting started card and the first-use tips from opening by themselves (development builds only; nothing is saved, and the hint line stays). The browser tests' `openApp` reads the same variable.
 
 ## Kernel avoidance (owner, 2026-10-31)
 
