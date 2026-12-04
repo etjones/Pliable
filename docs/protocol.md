@@ -129,6 +129,12 @@ A tool can declare on-screen manipulators (gizmos), one per parameter, by overri
 
 See `core/src/pliable/tools.py` (the module docstring and `PushPull`). Declare `id`, `label`, `description`, `accepts`, `params`, optionally `applies`, and implement `run(topology, selection, values, preview)` returning an `OpResult` (new shape plus the faces the selection should follow). Decorate with `@register`; the protocol, validation and applicability checks need nothing else.
 
+**Keep the face history.** Faces are planned to keep persistent names across edits, worked out from OCCT's record of where each face went. Every tool that changes a body must keep that record possible:
+- Build the result with OCCT operations that record history (booleans, fillets, offsets, transforms), through the shared helpers where one fits (`ops._boolean`, `ops.fillet_chamfer`, `finish` in `shared/solids.py`). Do not rebuild a body from new faces when an operation can modify it.
+- A tool that moves whole bodies reports the transform in `OpResult.moved`.
+- A tool that replaces a face with one the user would call the same face (a push/pull cap, a resized hole's bore) says so in its docstring. These tools will need to name the replacement once the runner carries history.
+- Check a new tool with `uv run python scripts/history_coverage.py <tool id>` from `core/`: `untraced` must be 0, and `in_lost` must be 0 unless the tool reports `moved`.
+
 Each entry of a mesh's `bodies` also carries `editable` (bool), `why` (the reason it is not editable, such as "Changed by Fillet/Chamfer", else null) and, while editable, `recipe` (`tool`, `params`, `rotated`): the primitive that made the body, with the values that reopen its form.
 
 Every mesh reply header carries `sketches: [{id, name, rev}]`, the kept sketches of the current state (empty when none). They follow undo/redo and are saved with the autosave; opening a file or demo starts with none.
