@@ -113,19 +113,27 @@ export function installFileOpening(d: OpenFileDeps, buttons: { open: HTMLElement
       fail(e);
     }
   });
+  /** Open the project file `name` in place of the model; `read` gives its bytes in base64. */
+  const openProject = async (name: string, read: () => Promise<string>) => {
+    if (!(await d.closeCurrent())) return;
+    try {
+      d.status.textContent = `opening ${name}...`;
+      const data = await read();
+      d.setCommitted(await d.core.request("open_project", { data }), true);
+      d.documentReplaced(name);
+    } catch (e) {
+      fail(e);
+    }
+  };
   buttons.openProject.addEventListener("click", () => inputs.project.click());
   inputs.project.addEventListener("change", async () => {
     const file = inputs.project.files?.[0];
     inputs.project.value = "";
     if (!file) return;
-    if (!(await d.closeCurrent())) return;
-    try {
-      d.status.textContent = `opening ${file.name}...`;
-      const data = toBase64(new Uint8Array(await file.arrayBuffer()));
-      d.setCommitted(await d.core.request("open_project", { data }), true);
-      d.documentReplaced(file.name);
-    } catch (e) {
-      fail(e);
-    }
+    await openProject(file.name, async () => toBase64(new Uint8Array(await file.arrayBuffer())));
   });
+  return {
+    /** Open a project file the desktop shell handed over (its name and its bytes in base64), as Open project does. */
+    openProject: (name: string, data: string) => openProject(name, async () => data),
+  };
 }

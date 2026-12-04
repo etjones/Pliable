@@ -45,6 +45,7 @@ import { exportAs as saveModel, installFileOpening } from "./filesave.ts";
 import { askUnsaved } from "./closeprompt.ts";
 import { takeSavedName } from "./shellsave.ts";
 import { installShellMenu, type FileCommandId, type MenuWindow } from "./shellmenu.ts";
+import { installShellOpen, type OpenWindow } from "./shellopen.ts";
 import { askApplyOrDiscard, isArrayTool } from "./arrayprompt.ts";
 import { askRestore, dismissRestorePrompt } from "./restoreprompt.ts";
 import { app, bodyView } from "./appstate.ts";
@@ -908,7 +909,7 @@ window.addEventListener("beforeunload", (e) => {
   if (unsavedWork()) e.preventDefault();
 });
 
-installFileOpening(
+const fileOpening = installFileOpening(
   {
     core, status, closeCurrent, setCommitted: (mesh, frame) => setCommitted(mesh as MeshData, frame),
     documentReplaced: (project) => setProjectFile(openedFrom(project)),
@@ -924,6 +925,8 @@ installFileOpening(
   { open: $("open"), openAsNew: $("openasnew"), openProject: $("openproject"), newProject: $("newproject") },
   { step: fileInput, project: $("projectfile") as HTMLInputElement },
 );
+/** Call once the page has its first model: project files from the desktop shell are opened from then on. */
+const shellFilesReady = installShellOpen(window as OpenWindow, (name, data) => void fileOpening.openProject(name, data));
 
 /** Ask the core for the model in a file format and save it through the browser. */
 const exportAs = (request: string, extension: string, params: Record<string, unknown> = {}) => saveModel(core, status, loadedSample || "model", request, extension, params);
@@ -1684,7 +1687,10 @@ connectCore({
   status,
   reconnectButton: document.getElementById("reconnect") as HTMLButtonElement,
   hadModel: () => app.committed !== null,
-  sync: syncWithCore,
+  sync: async (hadModel) => {
+    await syncWithCore(hadModel);
+    shellFilesReady();
+  },
   dropped: () => dismissRestorePrompt(),
 });
 
