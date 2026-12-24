@@ -177,8 +177,11 @@ async function curvedFaceSpots(page: Page): Promise<Spot[]> {
 test("a hole's diameter and a fillet's radius can be pinned and stay on screen", async ({ page }) => {
   const wanted = new Set(["Ø", "R"]);
   for (const at of await curvedFaceSpots(page)) {
+    await clearSelection(page);
+    await expect.poll(async () => (await pinSpots(page, PIN, true)).length).toBe(0); // the label that shows next is this face's, not the last one's
     await press(page, at);
-    const offered = await expect.poll(async () => (await pinSpots(page, PIN)).length, { timeout: 1000 }).toBe(1).then(() => true, () => false);
+    await expect.poll(async () => (await pinSpots(page, PIN, true)).length).toBe(1); // every curved face is measured; a slow runner takes over a second
+    const offered = (await restingPin(page, PIN)) !== null;
     await page.getByRole("button", { name: "Got it" }).click({ timeout: 500 }).catch(() => undefined);
     if (!offered) continue;
     const sign = (await page.evaluate((text) => [...document.querySelectorAll("svg g > title")].find((t) => t.textContent === text)!.parentElement!.parentElement!.querySelector("text")!.textContent ?? "", PIN))[0];
