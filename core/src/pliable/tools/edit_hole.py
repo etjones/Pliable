@@ -78,7 +78,7 @@ class EditHole(_HoleTool):
         if offset.Magnitude() < MIN_DISTANCE and not changes:
             return OpResult(topology.shape, [topology.face(i) for i in info.faces])
         move = offset if offset.Magnitude() >= MIN_DISTANCE else None
-        result = finish(rebuild_hole(topology.shape, info, move, **changes))
+        result = finish(rebuild_hole(topology.shape, info, [topology.face(i) for i in info.faces], move, **changes))
         # Keep the bore selected: the page measures the moved hole from it.
         for i in info.faces:
             result.tracked_faces += follow_cylinder(result.shape, topology.face(i), move, changes.get("diameter"), only_radius=info.diameter / 2)

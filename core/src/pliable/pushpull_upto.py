@@ -14,7 +14,7 @@ from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_EDGE
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator
 from OCP.gp import gp_Pnt
 
-from .facehistory import record
+from .facehistory import record, record_replacement
 from .ops import OperationError, OpResult, _boolean, _contains, _faces_of, _follow, planar_normal, pull_direction, solids_of, unify_result
 from .opserrors import MIN_DISTANCE
 from .subshapes import sub_shapes
@@ -147,6 +147,7 @@ def assemble_pads(shape, faces, pads, caps, mode: str, flip: bool = False, previ
         fuse = _boolean(compound_of(solids), compound_of(pads), True, glue=False)
         if fuse is None:
             raise OperationError("Boolean operation failed")
+        record_replacement([(f, cap) for f, cap in zip(faces, caps) if cap is not None and any(_contains(solid, f) for solid in solids)])
         builder.Add(combined, fuse.Shape())
         tracked = [kept for cap in caps if cap is not None for kept in _follow(fuse, [cap])]
     else:

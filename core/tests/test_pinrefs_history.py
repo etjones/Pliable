@@ -1,7 +1,7 @@
 """Pinned-dimension references follow the face history first (pinrefs.followed with a history), geometry only where the
 history says nothing, and are lost, never moved, when the two disagree."""
 
-from build123d import Box, Pos
+from build123d import Box, Cylinder, Pos
 from OCP.BRepTools import BRepTools_History
 
 from pliable import pinrefs
@@ -90,3 +90,24 @@ def test_the_server_traces_previews_only_while_a_dimension_is_pinned():
     header = decode_binary(session.handle(preview))[0]
     assert session.document.current.trace_faces is True
     assert len(header["pinned"]) == 1
+
+
+def test_a_plane_stays_when_only_one_of_its_faces_is_pushed():
+    before = Document((Box(40, 30, 20) - Pos(0, 0, 5) * Box(10, 30, 10)).wrapped).current  # a groove leaves two tops on one plane
+    tops = [i for i, f in before.faces() if (n := planar_normal(f)) is not None and n.Z() > 0.9 and abs(pinrefs.plane_of(f)["origin"][2] - 10) < 1e-6]
+    assert len(tops) == 2
+    ref = pinrefs.plane_of(before.face(tops[0]))
+    for pushed in tops:
+        result = TOOLS["push_pull"].execute(before, Selection(faces=[pushed]), {"distance": 4.0}, preview=False)
+        assert pinrefs.followed(before, Topology(result.shape, bodies=()), result.tracked_faces, ref, result.history) == ref
+
+
+def test_an_axis_stays_when_only_one_of_two_holes_on_it_is_resized():
+    fork = Box(40, 30, 30) - Box(40, 30, 10) - Cylinder(4, 30) + Pos(18, 0, 0) * Box(4, 30, 30)
+    before = Document(fork.wrapped).current
+    walls = [i for i, f in before.faces() if pinrefs.axis_of(f) is not None]
+    assert len(walls) == 2
+    ref = pinrefs.axis_of(before.face(walls[0]))
+    result = TOOLS["resize_hole"].execute(before, Selection(faces=[walls[1]]), {"diameter": 10.0}, preview=False)
+    followed = pinrefs.followed(before, Topology(result.shape, bodies=()), result.tracked_faces, ref, result.history)
+    assert followed is not None and pinrefs.same(followed, ref)

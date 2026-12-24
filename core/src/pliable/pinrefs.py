@@ -169,8 +169,9 @@ def _followed_axis(before: Topology, after: Topology, tracked: list, ref: dict) 
 
 def _traced_axis(ref: dict, faces: list) -> dict | None:
     """The one axis `faces` (where the faces of an axis went) lie on, still along it and still a whole wall or a part of
-    one as before; None when they turned or do not share one axis."""
+    one as before; None when they turned or do not share one axis. While one of them is still on it, the axis stays."""
     axes = [axis_of(face) for face in faces]
+    axes = [a for a in axes if a is not None and same_axis(ref, a)] or axes
     if any(a is None or a["full"] != ref["full"] or not _parallel(a, ref) for a in axes) or not all(same_axis(axes[0], a) for a in axes):
         return None
     return min(axes, key=lambda a: length(between(ref["origin"], a["origin"])))
@@ -178,8 +179,10 @@ def _traced_axis(ref: dict, faces: list) -> dict | None:
 
 def _traced_plane(ref: dict, faces: list) -> dict | None:
     """The one plane `faces` (where the faces of a plane went) lie on, still facing the same way; None when they turned
-    or lie on different planes."""
+    or lie on different planes. While one of them is still on the plane (only one of its faces was pushed), it stays."""
     offsets = {None if (d := _plane_offset(ref, face)) is None else round(d, 6) for face in faces}
+    if 0.0 in offsets:
+        return ref
     if None in offsets or len(offsets) != 1:
         return None
     offset = offsets.pop()

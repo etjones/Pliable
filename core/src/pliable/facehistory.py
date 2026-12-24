@@ -66,6 +66,18 @@ def record_copy(copy: Any, source: TopoDS_Shape) -> None:
     record(Copied(copy, source))
 
 
+def record_replacement(pairs: list[tuple[TopoDS_Shape, TopoDS_Shape]]) -> None:
+    """Report the (old face, new face) pairs where the tool makes a new face the user would call the old one, such as
+    the end of a push/pull: the old face then reads as modified into the new one instead of removed. Only for a face
+    the tool takes away; the new face may still be cut, merged or lost by the operations after it."""
+    if _made.get() is None or not pairs:
+        return
+    history = BRepTools_History()
+    for old, new in pairs:
+        history.AddModified(old, new)
+    record(history)
+
+
 def recorded() -> list | None:
     """The operations reported so far in this run, or None outside a run (the merge memory keeps a slice of them)."""
     return _made.get()

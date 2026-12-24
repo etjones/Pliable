@@ -12,6 +12,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
 from OCP.Bnd import Bnd_Box
 from OCP.gp import gp_Ax1, gp_Pnt, gp_Vec
 
+from .holehints import record_rebuilt_hole
 from .holes import HoleInfo
 
 
@@ -138,10 +139,13 @@ def hole_cutter(shape, info: HoleInfo, offset: gp_Vec | None = None, **changes):
     return _revolved(info, hole_profile(info, margin, behind=behind, beyond=beyond, **changes), offset)
 
 
-def rebuild_hole(shape, info: HoleInfo, offset: gp_Vec | None = None, **changes):
+def rebuild_hole(shape, info: HoleInfo, faces: list, offset: gp_Vec | None = None, **changes):
     """The model with this hole filled and cut again with changes (`diameter`, `depth`, `through`, `stages`, `start`) and moved
-    by `offset`. Returns the new shape (not yet unified)."""
+    by `offset`. `faces` are the hole's faces (`info.faces`), which the new ones replace in the face history. Returns the
+    new shape (not yet unified)."""
     from .shared.solids import _combine
 
     filled = _combine(shape, _revolved(info, hole_profile(info, 0.0)), fuse=True)
-    return _combine(filled, hole_cutter(shape, info, offset, **changes), fuse=False)
+    cutter = hole_cutter(shape, info, offset, **changes)
+    record_rebuilt_hole(faces, info, cutter, offset, changes)
+    return _combine(filled, cutter, fuse=False)

@@ -8,7 +8,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
-from .facehistory import record
+from .facehistory import record, record_replacement
 from .ops import OpResult, _boolean, _follow, _volume_of, regroup, solids_of, unify_result
 from .opserrors import MIN_DISTANCE, OperationError
 from .opsgeom import planar_normal, pull_direction
@@ -217,6 +217,8 @@ def _push_pull(
 
     fuse = push_role(mode, flip, distance) == "add"
     ordinary = fuse == (distance > 0)  # the extrusion is added when pulled and cut when pushed, as the extrusion's own side suggests
+    if ordinary:  # the extrusion takes the face away and its far end stands for it
+        record_replacement([(f, cap) for f, cap in zip(faces, moved_faces) if planar_normal(f) is not None])
 
     def finished(boolean) -> OpResult:
         if not fuse and not solids_of(boolean.Shape()):

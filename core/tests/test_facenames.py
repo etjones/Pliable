@@ -29,15 +29,13 @@ def test_a_new_document_names_its_faces_in_order():
     assert document.current.face_names.next == 6
 
 
-def test_push_pull_keeps_the_names_of_the_faces_it_does_not_replace():
+def test_push_pull_keeps_every_name_the_pushed_face_too():
     document = Document(box())
     before = document.current
     top = face_facing(before, 1)
     after = commit(document, "push_pull", Selection(faces=[top]), {"distance": 5.0})
-    kept = set(names(before)) - {before.face_names.names[top]}
-    assert kept <= set(names(after))
-    assert len(set(names(after))) == after.face_count  # every face has its own name
-    assert max(names(after)) >= 6  # the new cap is named anew (until push/pull says it replaces the top)
+    assert sorted(names(after)) == names(before)
+    assert after.face_names.names[face_facing(after, 1)] == before.face_names.names[top]
 
 
 def test_a_hole_keeps_every_existing_name_and_names_the_new_wall():
@@ -93,7 +91,7 @@ def test_a_committed_tool_run_carries_the_names_through_the_server():
     header = decode_binary(session.handle({"type": "tool_commit", "tool": "push_pull", "selection": selection, "params": {"distance": 4}}))[0]
     assert not header.get("error"), header.get("error")
     after = session.document.current
-    assert set(names(before)) - {before.face_names.names[top]} <= set(names(after))
+    assert set(names(before)) == set(names(after))
 
 
 def test_mirror_mode_keeps_the_names_through_the_repeated_change():
