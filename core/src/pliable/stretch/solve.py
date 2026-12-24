@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..facehistory import record_replacement
 from ..ops import OperationError
 from ..validity import is_valid
 from .band import Band, layout
@@ -88,6 +89,7 @@ def stretch(solid, faces: list, edges: list, vertices: list, make_move, length: 
 
         if not is_valid(new) or _volume(new) <= 0:
             raise OperationError(FOLDS)
+        record_replacement(list(zip(body.faces, new_faces)))
         pick = lambda shapes, find, made_shapes: [made_shapes[n] for n in (find(s) for s in shapes) if n is not None]
         kept = [pick(faces, body.face_number, new_faces), pick(edges, body.edge_number, new_edges), pick(vertices, body.vertex_number, new_vertices)]
         new, kept, remade = remake_fillets(body, new, new_faces, kept)

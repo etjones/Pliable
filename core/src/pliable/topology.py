@@ -27,6 +27,7 @@ class Topology:
         self.shape = shape
         self.bodies = bodies if bodies is not None else _fresh_bodies(shape)  # a BodyState: id and name of each solid
         self._edge_ancestors = None
+        self.face_names = None  # the face-id table of a document state (facenames.py); None outside a document
         self._faces = ShapeIndexedMap()
         self._edges = ShapeIndexedMap()
         self._vertices = ShapeIndexedMap()

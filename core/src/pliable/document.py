@@ -3,11 +3,13 @@
 import copy
 import itertools
 
+from OCP.BRepTools import BRepTools_History
 from OCP.BRep import BRep_Builder
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from . import bodies as body_ids
+from . import facenames as face_names
 from . import recipes
 from .bodies import BodyState
 from .ops import solids_of
@@ -32,6 +34,7 @@ class Document:
     def __init__(self, shape: TopoDS_Shape, name: str = "Untitled", bodies: BodyState | None = None):
         self.name = name
         self._history: list[Topology] = [Topology(shape, bodies if bodies is not None else body_ids.fresh(shape))]
+        self._history[0].face_names = face_names.fresh(self._history[0])
         self._ids: list[int] = [0]  # stable id per state, names its autosave file
         self._sketches: list[list[dict]] = [[]]  # kept sketches per state: {id, name, rev, sketch}; never mutated in place
         self._sketch_next = 1  # next sketch id; ids are never reused
@@ -53,6 +56,7 @@ class Document:
         if bodies is None or len(bodies) != len(shapes):
             bodies = [body_ids.fresh(s) for s in shapes]
         document._history = [Topology(s, b) for s, b in zip(shapes, bodies)]
+        _name_faces(document._history)
         document._ids = list(ids)
         document._next_id = max(ids) + 1
         document._index = index
@@ -194,10 +198,10 @@ class Document:
         """A topology for a result that is not committed; its bodies are matched like a commit's, nothing is recorded."""
         return Topology(shape, self._bodies_for(shape, kind, ordered, names, change))
 
-    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, pinned: list[dict] | None = None) -> Topology:
+    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, pinned: list[dict] | None = None, history: BRepTools_History | None = None) -> Topology:
         """Add a state for `shape`; the bodies of the current state are carried over to it (see bodies.py).
         The kept sketches are carried over too unless `sketches` gives the new list, and the pinned dimensions unless `pinned` does."""
-        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, pinned_dims=pinned)
+        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, pinned_dims=pinned, history=history)
 
     def set_sketches(self, sketches: list[dict]) -> Topology:
         """Record a new state with the same shape and bodies and a changed sketch list."""
@@ -254,7 +258,7 @@ class Document:
         bodies = BodyState(state.bodies + (body_ids.Body(state.next_id, name, material=state.bodies[index].material),), state.next_id + 1, state.counts)
         return self._push(_compound(solids + [twin]), bodies), state.next_id
 
-    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, pinned_dims: list[dict] | None = None) -> Topology:
+    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, pinned_dims: list[dict] | None = None, history: BRepTools_History | None = None) -> Topology:
         del self._pinned[self._index + 1 :]
         self._pinned.append(self._pinned[self._index] if pinned_dims is None else copy.deepcopy(pinned_dims))
         kept = self._sketches[self._index] if sketches is None else copy.deepcopy(sketches)
@@ -267,7 +271,9 @@ class Document:
         self._sketches.append(kept)
         del self._history[self._index + 1 :]
         del self._ids[self._index + 1 :]
-        self._history.append(Topology(shape, bodies))
+        state = Topology(shape, bodies)
+        state.face_names = face_names.carried(self.current, self.current.face_names, state, history)  # `history`: the edit's face history (OpResult.history), if any
+        self._history.append(state)
         self._ids.append(self._next_id)
         self._next_id += 1
         self._index += 1
@@ -317,3 +323,10 @@ class Document:
             return False
         self._index += 1
         return True
+
+
+def _name_faces(states: list[Topology]) -> None:
+    """Face names for states rebuilt without their histories: the first state fresh, each later one carried from the
+    state before it by unchanged faces only."""
+    for i, state in enumerate(states):
+        state.face_names = face_names.fresh(state) if i == 0 else face_names.carried(states[i - 1], states[i - 1].face_names, state, None)

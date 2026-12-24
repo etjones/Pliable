@@ -10,6 +10,7 @@ from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Line
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCP.GeomLProp import GeomLProp_SLProps
 
+from ..facehistory import record, record_replacement
 from ..ops import _follow, solids_of
 from ..shared.solids import _volume
 from ..validity import is_valid
@@ -88,18 +89,22 @@ def remake_fillets(body: Body, solid, new_faces: list, kept: list):
         sharp = solids_of(removal.Shape())[0]
         after = Body(sharp)
         fillet = BRepFilletAPI_MakeFillet(sharp)
+        edges = []  # the sharp edge each fillet is made on again
         for _, radius, sides in wanted:
             a, b = ([after.face_number(f) for f in _follow(removal, [side])] for side in sides)
             common = {e for x in a if x is not None for e in after.face_edges[x]} & {e for y in b if y is not None for e in after.face_edges[y]}
             if len(common) != 1:
                 return solid, kept, 0
-            fillet.Add(radius, after.edges[next(iter(common))])
+            edges.append(after.edges[next(iter(common))])
+            fillet.Add(radius, edges[-1])
         fillet.Build()
         if not fillet.IsDone() or fillet.Shape().IsNull() or len(solids_of(fillet.Shape())) != 1:
             return solid, kept, 0
         made = solids_of(fillet.Shape())[0]
         if not is_valid(made) or abs(_volume(made) - _volume(solid)) > SAME_SIZE * _volume(solid):
             return solid, kept, 0
+        record(removal, fillet)
+        record_replacement([(face, again) for (face, _, _), edge in zip(wanted, edges) for again in fillet.Generated(edge)])
         return made, [_follow(fillet, _follow(removal, shapes)) for shapes in kept], len(wanted)
     except Exception:
         return solid, kept, 0

@@ -9,6 +9,7 @@ from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.Bnd import Bnd_Box
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 
+from ..facehistory import record_copy
 from ..ops import face_handle_point, OperationError, planar_normal
 from ..shared.faces import _PlanarFace, _plane_axes
 from ..shared.solids import finish, TOL
@@ -115,6 +116,7 @@ class Draft(_PlanarFace):
             raise OperationError("Could not draft these faces at this angle" + hint) from None
         if not maker.IsDone() or maker.Shape().IsNull():
             raise OperationError("Could not draft these faces at this angle" + hint)
+        record_copy(maker, topology.shape)
         try:
             return finish(maker.Shape())
         except OperationError:

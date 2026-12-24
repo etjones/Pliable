@@ -15,6 +15,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Torus
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopExp import TopExp_Explorer
@@ -24,6 +25,7 @@ from OCP.gp import gp_Lin, gp_Vec
 from .holes import NOT_ROUND, TOL, HoleInfo, _axis_of, _circle_edges, _inward, _on_axis, _parallel, _segment, find_hole
 from .ops import OperationError
 from .splitwalls import wall_chain
+from .subshapes import sub_shapes
 
 if TYPE_CHECKING:
     from .shared.hole_groups import Hole
@@ -130,7 +132,23 @@ def _wall(topology, face_id: int) -> "Hole":
     """The round wall of a face as a solid; one face of a split wall stands for the whole wall. Raises when it is not a full round wall."""
     from .shared.hole_groups import Hole  # here, not at the top: the tools import this module while hole_groups imports them
 
-    return Hole(topology.face(face_id), split=len(wall_chain(topology, face_id)) > 1)
+    chain = wall_chain(topology, face_id) or [face_id]
+    walls = [topology.face(i) for i in chain]
+    return Hole(topology.face(face_id), split=len(chain) > 1, faces=walls + _end_faces(topology, walls))
+
+
+def _end_faces(topology, walls: list) -> list:
+    """The flat faces that end a round wall (a blind hole's bottom, a counterbore's shoulder, a boss's top): those whose
+    outer boundary is on the wall. The face a hole opens in has the wall on an inner boundary."""
+    found: dict[int, object] = {}
+    for wall in walls:
+        for edge in sub_shapes(wall, TopAbs_EDGE):
+            for other in topology.edge_faces(TopoDS.Edge(edge)):
+                if BRepAdaptor_Surface(other).GetType() != GeomAbs_Plane:
+                    continue
+                if any(e.IsSame(edge) for e in sub_shapes(BRepTools.OuterWire_s(other), TopAbs_EDGE)):
+                    found[topology.face_id(other)] = other
+    return list(found.values())
 
 
 def wall_of(topology, face_id: int) -> "Hole":

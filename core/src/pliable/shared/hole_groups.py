@@ -10,6 +10,8 @@ from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopoDS import TopoDS_Shape
 from OCP.gp import gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
+from ..facehistory import record_replacement
+from ..holehints import placed_pairs
 from ..holes import walls_on_axis
 from ..ops import MIN_DISTANCE, OperationError, OpResult
 from ..tools import Accepts, Param, Tool
@@ -21,7 +23,8 @@ from .solids import _bounds_diagonal, _combine, _compound, _cylinder, finish
 class Hole:
     """A cylindrical face read as a hole: where its axis starts, which way it runs, its radius and length."""
 
-    def __init__(self, face, split: bool = False):
+    def __init__(self, face, split: bool = False, faces: list | None = None):
+        self.faces = faces or [face]  # the whole wall (every face of a split one) and the flat faces that end it
         surface = BRepAdaptor_Surface(face)
         if surface.GetType() != GeomAbs_Cylinder:
             raise OperationError("Select the cylindrical wall of a hole")
@@ -64,8 +67,13 @@ def apply_holes(shape: TopoDS_Shape, holes: list["Hole"], moves: list[tuple[floa
             shape = _combine(shape, _compound([h.solid() for h in group]), fuse=not boss)
     if moves is not None:
         for boss in (False, True):
-            solids = [h.solid(radius, offset) for h, (radius, offset) in zip(holes, moves) if h.boss == boss]
+            solids, pairs = [], []
+            for hole, (radius, offset) in zip(holes, moves):
+                if hole.boss == boss:
+                    solids.append(hole.solid(radius, offset))
+                    pairs += placed_pairs(hole, solids[-1], offset)
             if solids:
+                record_replacement(pairs)
                 shape = _combine(shape, _compound(solids), fuse=boss)
     return shape
 

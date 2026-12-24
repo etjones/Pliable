@@ -1,6 +1,7 @@
 """The Fillet per edge tool."""
 
 
+from ..facehistory import record
 from ..ops import MIN_DISTANCE, OperationError, OpResult
 from ..tools import Accepts, Param, register, Tool
 from ..validity import is_valid
@@ -48,4 +49,5 @@ class FilletPerEdge(Tool):
             raise OperationError(f"Could not round: {e}") from None
         if not maker.IsDone() or maker.Shape().IsNull() or not is_valid(maker.Shape()):
             raise OperationError("Could not round these edges with these radii")
+        record(maker)
         return OpResult(maker.Shape(), [g for edge in edges for g in maker.Generated(edge)])

@@ -4,6 +4,7 @@ import math
 
 from OCP.collections import List_TopoDS_Shape
 
+from ..facehistory import record
 from ..ops import face_handle_point, MIN_DISTANCE, OperationError, OpResult, planar_normal
 from ..shared.faces import _PlanarFace
 from ..tools import Accepts, Handle, Param, register
@@ -121,4 +122,5 @@ class InsetFace(_PlanarFace):
         splitter.Build()
         if not splitter.IsDone() or splitter.Shape().IsNull():
             raise OperationError("Could not split the face along the inset")
+        record(splitter)
         return OpResult(splitter.Shape(), [], unified=True)  # the split is the point: skip the same-surface merge

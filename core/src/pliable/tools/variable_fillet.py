@@ -1,6 +1,7 @@
 """The Variable fillet tool."""
 
 
+from ..facehistory import record
 from ..ops import edge_curve, edge_outward_normal, MIN_DISTANCE, OperationError, OpResult
 from ..tools import Accepts, Handle, Param, register, Tool
 from ..validity import is_valid
@@ -75,4 +76,5 @@ class VariableFillet(Tool):
             raise OperationError(f"Could not round: {e}") from None
         if not maker.IsDone() or maker.Shape().IsNull() or not is_valid(maker.Shape()):
             raise OperationError("Could not round these edges with these radii")
+        record(maker)
         return OpResult(maker.Shape(), [g for edge in edges for g in maker.Generated(edge)])

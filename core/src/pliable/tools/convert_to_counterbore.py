@@ -29,7 +29,7 @@ class ConvertToCounterbore(_HoleTool):
         if any(s["type"] == "countersink" for s in (info.end_stages if far else info.stages)):
             raise OperationError("This end of the hole has a countersink; a counterbore can't be added to it")
         stage = {"type": "counterbore", "diameter": wide, "depth": depth}
-        return _keep_bore(finish(rebuild_hole(topology.shape, info, None, **_end_changes(info, stage, far))), topology, info)
+        return _keep_bore(finish(rebuild_hole(topology.shape, info, [topology.face(i) for i in info.faces], None, **_end_changes(info, stage, far))), topology, info)
 
     def handles(self, topology, selection, values):
         info = self.hole(topology, selection)

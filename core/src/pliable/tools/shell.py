@@ -3,6 +3,7 @@
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
 from OCP.collections import List_TopoDS_Shape
 
+from ..facehistory import record
 from ..ops import MIN_DISTANCE, OperationError, planar_normal
 from ..shared.solids import _volume, finish, TOL
 from ..tools import Accepts, Handle, Param, register, Tool
@@ -55,6 +56,7 @@ class Shell(Tool):
             raise OperationError(f"Could not shell with this thickness: {e}") from None
         if not maker.IsDone() or maker.Shape().IsNull():
             raise OperationError("Could not shell with this thickness")
+        record(maker)
         result = finish(maker.Shape())
         if _volume(result.shape) >= _volume(topology.shape) - 1e-6:
             raise OperationError("Could not shell with this thickness (the walls would not fit)")

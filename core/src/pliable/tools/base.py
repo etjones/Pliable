@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from ..body_lock import keep_locked, refuse_locked
 from .. import interaction
 from ..body_scope import narrow
+from ..facehistory import recording, traced
 from ..mergescope import merging_from
 from ..ops import OperationError, OpResult, keep_compound, unify_result
 from ..topology import Topology
@@ -401,14 +402,17 @@ class Tool:
         try:
             narrowed = narrow(topology, selection, strict=self.scope_to_bodies or interaction.strict(self, topology, selection)) if self.scope_to_bodies or self.skips_hidden_bodies else None
             work, chosen = (narrowed.topology, narrowed.selection) if narrowed else (topology, selection)
-            with merging_from(work):
-                result = self.run(work, chosen, narrowed.values(values) if narrowed else values, preview)
-            if not result.unified and result.shape is not work.shape:
-                result = unify_result(result)  # tools that skip finish() still leave no redundant faces or edges
+            with recording() as made:
+                with merging_from(work):
+                    result = self.run(work, chosen, narrowed.values(values) if narrowed else values, preview)
+                if not result.unified and result.shape is not work.shape:
+                    result = unify_result(result)  # tools that skip finish() still leave no redundant faces or edges
             result.shape = keep_compound(work.shape, result.shape)
             if narrowed:
                 result = narrowed.widen(result)
             result = keep_locked(topology, result)
+            if not preview or getattr(topology, "trace_faces", False):  # a preview is traced only when asked (pinned dimensions follow faces)
+                result.history = traced(topology.shape, result.shape, made)  # where each face went (facehistory.py)
             if preview and result.cutters:
                 from ..ghost import attach_ghost
 

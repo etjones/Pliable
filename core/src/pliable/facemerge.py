@@ -10,6 +10,7 @@ from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Iterator
 
+from .facehistory import record, record_copy
 from .mergelimits import MERGE_ANGLE
 from .ops import OperationError, OpResult, _follow, is_surface, solids_of
 from .samesurface import _compound_of, merge_same_surface
@@ -27,6 +28,8 @@ def _unified(shape, tracked, edges, vertices, merge_faces: bool):
     merged = unify.Shape()
     if merged.IsNull() or not is_valid(merged):
         return None
+    record_copy(copy, shape)
+    record(unify)
     history = unify.History()
     return merged, _follow(history, tracked_c), _follow(history, edges_c), _follow(history, vertices_c)
 
@@ -46,6 +49,7 @@ def merge_faces(result: OpResult, same_surface: bool = True, changed: frozenset 
     if same_surface:
         again = merge_same_surface(merged, _solid_positions(result.shape, merged, changed))  # faces of one surface the kernel left split (samesurface.py)
         if again is not None:
+            record(*again.makers())
             merged, tracked, edges, vertices = again.shape, again.follow(tracked), again.follow(edges), again.follow(vertices)
     return OpResult(merged, tracked, edges, vertices, unified=True)
 
@@ -116,4 +120,5 @@ def _unified_none(result: OpResult):
     copy = BRepBuilderAPI_Copy(result.shape, False, True)
     if copy.Shape().IsNull() or not is_valid(copy.Shape()):
         raise OperationError("Operation produced invalid geometry")
+    record_copy(copy, result.shape)
     return copy.Shape(), _follow(copy, result.tracked_faces), _follow(copy, result.tracked_edges), _follow(copy, result.tracked_vertices)

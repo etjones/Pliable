@@ -8,6 +8,7 @@ from OCP.TopExp import TopExp_Explorer as _Explorer
 from OCP.collections import List_TopoDS_Shape
 from OCP.gp import gp_Ax1, gp_Vec
 
+from ..facehistory import record
 from ..ops import OperationError, OpResult
 from ..shared.faces import _PlanarFace, _face_edges, _plane_axes
 from ..shared.solids import _bounds_diagonal
@@ -115,4 +116,5 @@ class DivideFace(_PlanarFace):
         whole.Build()
         if not whole.IsDone() or whole.Shape().IsNull():
             raise OperationError("Could not divide the face")
+        record(whole)
         return OpResult(whole.Shape(), [], unified=True)  # the split is the point: skip the same-surface merge

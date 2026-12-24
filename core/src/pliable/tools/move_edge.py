@@ -12,6 +12,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound
 from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as ShapeIndexedMap
 from OCP.gp import gp_Vec
 
+from ..facehistory import record, recording
 from ..ops import MIN_DISTANCE, OperationError, OpResult, planar_normal, solids_of
 from ..shared.edge_frame import base_frame, snap_angles, turned_axes
 from ..shared.solids import finish
@@ -78,6 +79,7 @@ def _move(topology, selection, values):
     """(result, ends): the model with the selected edges moved, and where each edge's two end points now are (the same for the same request)."""
     key = (tuple(selection.edges), values["dx"], values["dy"], values["dz"])
     if _last_move.get("shape") is topology.shape and _last_move.get("key") == key:
+        record(*_last_move["made"])
         return _last_move["result"], _last_move["ends"]
     edges = _edges(topology, selection)
     offset = gp_Vec(values["dx"], values["dy"], values["dz"])
@@ -106,7 +108,8 @@ def _move(topology, selection, values):
         return slides[index] if index else None
 
     try:
-        changed = shift_vertices(body, moved, shift)
+        with recording() as made:  # kept with the result: the handles may ask for the move before the run does
+            changed = shift_vertices(body, moved, shift)
     except OperationError as error:
         raise OperationError(str(error).replace(REFUSED, "")) from None
     compound, builder = TopoDS_Compound(), BRep_Builder()
@@ -118,8 +121,11 @@ def _move(topology, selection, values):
         curve = BRepAdaptor_Curve(edge)
         points = [curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())]
         ends.append(tuple(_nudged(p, moved, slides) for p in points))
-    result = finish(compound)
-    _last_move.update(shape=topology.shape, key=key, result=result, ends=ends)
+    with recording() as merged:
+        result = finish(compound)
+    made += merged
+    record(*made)
+    _last_move.update(shape=topology.shape, key=key, result=result, ends=ends, made=made)
     return result, ends
 
 

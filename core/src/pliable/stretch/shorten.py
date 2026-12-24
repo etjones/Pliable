@@ -2,6 +2,7 @@
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
 
+from ..facehistory import record, record_replacement
 from ..ops import _follow, OperationError, solids_of
 from .band import Band, LEVEL_TOL
 from ..validity import is_valid
@@ -29,6 +30,7 @@ def _lift_out(body: Body, features: list, kept: list):
     solid, faces, edges, vertices = rebuild(body, unchanged(body), 0.0, drop)
     if not is_valid(solid):
         return None
+    record_replacement([(old, new) for old, new in zip(body.faces, faces) if new is not None])
     follow = lambda shapes, find, made: [made[n] for n in (find(s) for s in shapes) if n is not None and made[n] is not None]
     return solid, [follow(kept[0], body.face_number, faces), follow(kept[1], body.edge_number, edges), follow(kept[2], body.vertex_number, vertices)]
 
@@ -52,4 +54,5 @@ def remove_features(body: Body, features: list, kept: list):
         operation = None
     if operation is None or not operation.IsDone() or operation.Shape().IsNull() or len(solids_of(operation.Shape())) != 1:
         raise OperationError("Stretch could not remove the feature the moved end runs over; shorten by less, or remove the feature first")
+    record(operation)
     return solids_of(operation.Shape())[0], [_follow(operation, shapes) for shapes in kept]

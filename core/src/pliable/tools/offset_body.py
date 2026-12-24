@@ -1,5 +1,6 @@
 """The Offset body tool."""
 
+from ..facehistory import record_offset
 from ..ops import MIN_DISTANCE, OperationError, OpResult
 from ..shared.bodies import _body_bounds, _on_bodies
 from ..shared.solids import TOL, finish
@@ -39,6 +40,7 @@ class OffsetBody(Tool):
                 raise OperationError(f"Could not offset by this distance: {e}") from None
             if not maker.IsDone() or maker.Shape().IsNull():
                 raise OperationError("Could not offset by this distance")
+            record_offset(maker, shape)
             return maker.Shape()
 
         return finish(_on_bodies(topology, selection, offset))
