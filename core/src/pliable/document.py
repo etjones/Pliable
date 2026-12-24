@@ -2,6 +2,7 @@
 
 import copy
 import itertools
+from dataclasses import replace
 
 from OCP.BRepTools import BRepTools_History
 from OCP.BRep import BRep_Builder
@@ -12,6 +13,7 @@ from . import bodies as body_ids
 from . import facenames as face_names
 from . import recipes
 from .bodies import BodyState
+from .facehistory import record_offspring, recording, repeated_faces, traced
 from .ops import solids_of
 from .projectfile import Project
 from .topology import Topology
@@ -198,10 +200,10 @@ class Document:
         """A topology for a result that is not committed; its bodies are matched like a commit's, nothing is recorded."""
         return Topology(shape, self._bodies_for(shape, kind, ordered, names, change))
 
-    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, pinned: list[dict] | None = None, history: BRepTools_History | None = None) -> Topology:
+    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, pinned: list[dict] | None = None, history: BRepTools_History | None = None, repeated: tuple | None = None) -> Topology:
         """Add a state for `shape`; the bodies of the current state are carried over to it (see bodies.py).
         The kept sketches are carried over too unless `sketches` gives the new list, and the pinned dimensions unless `pinned` does."""
-        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, pinned_dims=pinned, history=history)
+        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, pinned_dims=pinned, history=history, repeated=repeated)
 
     def set_sketches(self, sketches: list[dict]) -> Topology:
         """Record a new state with the same shape and bodies and a changed sketch list."""
@@ -253,12 +255,16 @@ class Document:
         solids = solids_of(self.current.shape)
         if index is None or len(solids) != len(state.bodies):
             raise KeyError(body_id)
-        twin = BRepBuilderAPI_Copy(solids[index], True).Shape()
+        twin = BRepBuilderAPI_Copy(solids[index], True)
         name = f"{state.bodies[index].name} copy"[:80]
         bodies = BodyState(state.bodies + (body_ids.Body(state.next_id, name, material=state.bodies[index].material),), state.next_id + 1, state.counts)
-        return self._push(_compound(solids + [twin]), bodies), state.next_id
+        shape = _compound(solids + [twin.Shape()])
+        with recording() as made:
+            record_offspring(twin, solids[index])
+        return self._push(shape, bodies, history=traced(self.current.shape, shape, made)), state.next_id
 
-    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, pinned_dims: list[dict] | None = None, history: BRepTools_History | None = None) -> Topology:
+    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, pinned_dims: list[dict] | None = None, history: BRepTools_History | None = None, repeated: tuple | None = None) -> Topology:
+        names = replace(self.current.face_names, next=max(state.face_names.next for state in self._history))  # undone states too: a name is never reused
         del self._pinned[self._index + 1 :]
         self._pinned.append(self._pinned[self._index] if pinned_dims is None else copy.deepcopy(pinned_dims))
         kept = self._sketches[self._index] if sketches is None else copy.deepcopy(sketches)
@@ -272,7 +278,7 @@ class Document:
         del self._history[self._index + 1 :]
         del self._ids[self._index + 1 :]
         state = Topology(shape, bodies)
-        state.face_names = face_names.carried(self.current, self.current.face_names, state, history)  # `history`: the edit's face history (OpResult.history), if any
+        state.face_names = face_names.carried(self.current, names, state, history, repeated_faces(repeated[0], state, repeated[1]) if repeated else None)  # `history`, `repeated`: the edit's face history (OpResult), if any
         self._history.append(state)
         self._ids.append(self._next_id)
         self._next_id += 1

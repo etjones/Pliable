@@ -5,7 +5,8 @@ from OCP.TopoDS import TopoDS_Shape
 from OCP.gp import gp_Trsf, gp_Vec
 
 from .bodycut import fuse_reachable_bodies
-from ..facehistory import record_offspring
+from ..facehistory import record_made, record_offspring
+from ..holehints import placed_pairs
 from ..ops import OperationError, OpResult, solids_of
 from .bodies import _open_shape, _restore_closed
 from .solids import _combine, _compound, _faces_of, finish
@@ -89,12 +90,22 @@ def _copy_at(source: TopoDS_Shape, trsf: gp_Trsf) -> TopoDS_Shape:
     return maker.Shape()
 
 
+def _feature_solid(hole, radius: float | None = None) -> TopoDS_Shape:
+    """The solid a copy of `hole` (or boss) is cut or added with, at the original's place, its faces reported as made from the original's."""
+    cutter = getattr(hole, "cutter", None)
+    if cutter is not None:
+        return cutter
+    solid = hole.solid(radius)
+    record_made(placed_pairs(hole, solid, None))
+    return solid
+
+
 def _fuse_feature_copies(topology, selection, holes: list, transforms: list[gp_Trsf]) -> OpResult:
     """Cut or fuse a transformed copy of each hole or boss for every transform (one boolean per transform and kind, so copies that touch each other stay valid)."""
     result = _open_shape(topology, selection, True)
     for trsf in transforms:
         for boss in (False, True):
-            solids = [_copy_at(getattr(h, "cutter", None) or h.solid(), trsf) for h in holes if h.boss == boss]
+            solids = [_copy_at(_feature_solid(h), trsf) for h in holes if h.boss == boss]
             if solids:
                 result = _combine(result, _compound(solids), fuse=boss)
     return _restore_closed(topology, finish(result), selection, True)

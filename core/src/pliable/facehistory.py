@@ -117,6 +117,12 @@ def record_replacement(pairs: list[tuple[TopoDS_Shape, TopoDS_Shape]]) -> None:
     record(_Pairs(lambda: pairs))
 
 
+def record_made(pairs: list[tuple[TopoDS_Shape, TopoDS_Shape]]) -> None:
+    """Report (old face, new face) pairs where the new face is made from the old one, which stays: the solid that cuts a
+    copy of a hole."""
+    record(_Pairs(lambda: pairs, generated=True))
+
+
 def recorded() -> list | None:
     """The operations reported so far in this run, or None outside a run (the merge memory keeps a slice of them)."""
     return _made.get()
@@ -133,7 +139,7 @@ def _histories(made: list) -> list:
 
 
 def _shapes(found: Any) -> list[TopoDS_Shape]:
-    """The shapes of an OCCT list; First/Last avoid iterating, which is about a hundred times slower from Python."""
+    """The shapes of an OCCT list. Taken one by one off a copy: iterating the list from Python is hundreds of times slower."""
     if isinstance(found, list):
         return found
     size = found.Size()
@@ -141,9 +147,11 @@ def _shapes(found: Any) -> list[TopoDS_Shape]:
         return []
     if size == 1:
         return [found.First()]
-    if size == 2:
-        return [found.First(), found.Last()]
-    return list(found)
+    left, out = type(found)(found), []
+    while left.Size():
+        out.append(left.First())
+        left.RemoveFirst()
+    return out
 
 
 def _query(history: Any, method: str, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
@@ -245,3 +253,16 @@ def successors(face: TopoDS_Shape, after: Any, history: BRepTools_History | None
     if history is None:
         return []
     return [i for f in _shapes(history.Modified(face)) if (i := after.face_id(f)) is not None]
+
+
+def offspring(face: TopoDS_Shape, after: Any, history: BRepTools_History | None) -> list[int]:
+    """The ids in `after` (a Topology) of the faces made from `face`: its copies, the inner wall of a shell."""
+    if history is None:
+        return []
+    return [i for f in _shapes(history.Generated(face)) if (i := after.face_id(f)) is not None]
+
+
+def repeated_faces(shape: TopoDS_Shape, after: Any, history: BRepTools_History) -> list[tuple[int, int]]:
+    """(original, copy) ids in `after` for the faces of `shape`, the state in between, that `history` both leads on and
+    copies: what mirror mode adds on the other side of a change."""
+    return [(kept[0], copy) for face in sub_shapes(shape, TopAbs_FACE) if (made := offspring(face, after, history)) and (kept := successors(face, after, history)) for copy in made if copy not in kept]

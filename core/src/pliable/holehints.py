@@ -14,7 +14,7 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.gp import gp_Dir, gp_Pnt, gp_Vec
 
-from .facehistory import record_replacement
+from .facehistory import record_made, record_replacement
 from .holes import TOL, HoleInfo
 from .subshapes import sub_shapes
 
@@ -44,8 +44,8 @@ def _part(face: TopoDS_Shape, origin: gp_Pnt, direction: gp_Dir, radius: float, 
     return (kind, "far end" if through else "bottom")
 
 
-def record_rebuilt_hole(faces: list, info: HoleInfo, cutter: TopoDS_Shape, offset: gp_Vec | None, changes: dict) -> None:
-    """Pair the old hole's `faces` with the faces of the `cutter` that makes it again with `changes`, moved by `offset`."""
+def _rebuilt_pairs(faces: list, info: HoleInfo, cutter: TopoDS_Shape, offset: gp_Vec | None, changes: dict) -> list[tuple[TopoDS_Shape, TopoDS_Shape]]:
+    """The old hole's `faces`, each with the face of the `cutter` that makes it again with `changes`, moved by `offset`."""
     depth, through = changes.get("depth", info.depth), changes.get("through", info.through)
     origin = info.entry if offset is None else info.entry.Translated(offset)
     start = changes.get("start", 0.0)
@@ -59,7 +59,17 @@ def record_rebuilt_hole(faces: list, info: HoleInfo, cutter: TopoDS_Shape, offse
         if start > 0 and part[-1] == "opening":
             continue  # the bore now starts under a skin of material: its new end is not the old step
         pairs += [(face, replacement) for replacement in new.get(part, [])]
-    record_replacement(pairs)
+    return pairs
+
+
+def record_rebuilt_hole(faces: list, info: HoleInfo, cutter: TopoDS_Shape, offset: gp_Vec | None, changes: dict) -> None:
+    """Report that the hole `cutter` makes replaces the old hole (`faces`)."""
+    record_replacement(_rebuilt_pairs(faces, info, cutter, offset, changes))
+
+
+def record_copied_hole(faces: list, info: HoleInfo, cutter: TopoDS_Shape, offset: gp_Vec, changes: dict) -> None:
+    """Report that the hole `cutter` makes is a copy of the old hole (`faces`), which stays."""
+    record_made(_rebuilt_pairs(faces, info, cutter, offset, changes))
 
 
 def placed_pairs(hole: "Hole", solid: TopoDS_Shape, offset: gp_Vec | None) -> list[tuple[TopoDS_Shape, TopoDS_Shape]]:

@@ -7,6 +7,7 @@ stays symmetric. Whole-body moves are not mirrored (they have no added or remove
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 
+from .facehistory import record_offspring
 from .ops import OperationError, OpResult, _boolean, _follow, _volume_of, solids_of, unify_result
 
 MIN_VOLUME = 1e-6
@@ -15,7 +16,9 @@ MIN_VOLUME = 1e-6
 def _mirrored(shape, plane: dict):
     trsf = gp_Trsf()
     trsf.SetMirror(gp_Ax2(gp_Pnt(*plane["origin"]), gp_Dir(*plane["normal"])))
-    return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+    maker = BRepBuilderAPI_Transform(shape, trsf, True)
+    record_offspring(maker, shape)
+    return maker.Shape()
 
 
 def _material(op) -> object | None:
