@@ -8,7 +8,7 @@ from OCP.BRep import BRep_Builder
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from pliable.document import Document
-from pliable.facehistory import _shapes
+from pliable.facehistory import shapes_of
 from pliable.ops import planar_normal, solids_of
 from pliable.tools import TOOLS, Selection
 from pliable.topology import Topology
@@ -49,8 +49,8 @@ def fates(before: Topology, after: Topology, history: BRepTools_History) -> dict
     """For each input face id: ("same", id), ("modified", ids), ("generated", ids) or ("removed",)."""
     out = {}
     for i, face in before.faces():
-        modified = [after.face_id(f) for f in _shapes(history.Modified(face))]
-        generated = [after.face_id(f) for f in _shapes(history.Generated(face))]
+        modified = [after.face_id(f) for f in shapes_of(history.Modified(face))]
+        generated = [after.face_id(f) for f in shapes_of(history.Generated(face))]
         same = after.face_id(face)
         if same is not None:
             out[i] = ("same", same)

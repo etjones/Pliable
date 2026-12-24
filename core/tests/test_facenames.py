@@ -256,10 +256,33 @@ def test_the_mirror_image_of_a_new_hole_knows_that_hole():
     assert after.face_names.origins[copy] == Origin((next(n for n in at if n != copy),), False)
 
 
-def test_mirror_mode_push_pull_keeps_the_pulled_face():
-    before, after = mirrored_edit(box(), "push_pull", lambda t: facing(t, 1, 0, 0), {"distance": 4})
-    pulled = before.face_names.names[facing(before, 1, 0, 0)]
-    assert after.face_names.names[facing(after, 1, 0, 0)] == pulled
+def name_at(topology, i: int) -> int:
+    return topology.face_names.names[i]
+
+
+@pytest.mark.parametrize("distance", [4, -4])
+def test_mirror_mode_push_pull_keeps_the_face_on_both_sides(distance):
+    before, after = mirrored_edit(box(), "push_pull", lambda t: facing(t, 1, 0, 0), {"distance": distance})
+    assert sorted(names(after)) == names(before)
+    for side in (1, -1):
+        assert name_at(after, facing(after, side, 0, 0)) == name_at(before, facing(before, side, 0, 0))
+
+
+def test_mirror_mode_does_not_pair_faces_of_a_model_that_is_not_symmetric():
+    before, after = mirrored_edit((Pos(3, 0, 0) * Box(40, 30, 20)).wrapped, "push_pull", lambda t: facing(t, 1, 0, 0), {"distance": 4})
+    assert name_at(after, facing(after, 1, 0, 0)) == name_at(before, facing(before, 1, 0, 0))
+    assert len(set(names(after))) == after.face_count
+
+
+@pytest.mark.parametrize("diameter", [6, 10])
+def test_mirror_mode_resizes_both_holes_and_keeps_their_names(diameter):
+    shape = (Box(60, 30, 20) - Pos(-15, 0, 0) * Cylinder(4, 20) - Pos(15, 0, 0) * Cylinder(4, 20)).wrapped
+    before, after = mirrored_edit(shape, "resize_hole", lambda t: next(i for i, f in t.faces() if planar_normal(f) is None and middle(f)[0] > 0), {"diameter": diameter})
+
+    def bores(topology) -> dict[int, float]:
+        return {name_at(topology, i): round(middle(f)[0], 3) for i, f in topology.faces() if planar_normal(f) is None}
+
+    assert bores(after) == bores(before)
 
 
 @pytest.mark.parametrize("offset", [0.0, 5.0, -5.0])

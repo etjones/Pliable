@@ -138,7 +138,7 @@ def _histories(made: list) -> list:
     return [_PairTable([m for m in made if isinstance(m, _Pairs)])] + [_history(m) for m in made if not isinstance(m, _Pairs)]
 
 
-def _shapes(found: Any) -> list[TopoDS_Shape]:
+def shapes_of(found: Any) -> list[TopoDS_Shape]:
     """The shapes of an OCCT list. Taken one by one off a copy: iterating the list from Python is hundreds of times slower."""
     if isinstance(found, list):
         return found
@@ -159,7 +159,7 @@ def _query(history: Any, method: str, shape: TopoDS_Shape) -> list[TopoDS_Shape]
         found = getattr(history, method)(shape)
     except Exception:  # some makers raise for a shape they never saw instead of answering with an empty list
         return []
-    return [s for s in _shapes(found) if s.ShapeType() == TopAbs_FACE]
+    return [s for s in shapes_of(found) if s.ShapeType() == TopAbs_FACE]
 
 
 class _Labels:
@@ -252,14 +252,14 @@ def successors(face: TopoDS_Shape, after: Any, history: BRepTools_History | None
         return [same]
     if history is None:
         return []
-    return [i for f in _shapes(history.Modified(face)) if (i := after.face_id(f)) is not None]
+    return [i for f in shapes_of(history.Modified(face)) if (i := after.face_id(f)) is not None]
 
 
 def offspring(face: TopoDS_Shape, after: Any, history: BRepTools_History | None) -> list[int]:
     """The ids in `after` (a Topology) of the faces made from `face`: its copies, the inner wall of a shell."""
     if history is None:
         return []
-    return [i for f in _shapes(history.Generated(face)) if (i := after.face_id(f)) is not None]
+    return [i for f in shapes_of(history.Generated(face)) if (i := after.face_id(f)) is not None]
 
 
 def repeated_faces(shape: TopoDS_Shape, after: Any, history: BRepTools_History) -> list[tuple[int, int]]:

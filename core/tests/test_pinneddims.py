@@ -232,3 +232,11 @@ def test_turning_the_whole_body_turns_the_pinned_dimension(block: Session) -> No
     pinned = block.document.pinned_list()[0]
     assert all(abs(end["normal"][1]) == pytest.approx(1) for end in pinned["ends"])
     assert decode_binary(block.handle({"type": "undo"}))[0]["pinned"][0]["intact"]
+
+
+@pytest.mark.parametrize("distance", [5, -5])
+def test_a_pinned_width_follows_both_ends_in_mirror_mode(block: Session, distance: float) -> None:
+    pin_width(block)
+    block.document.set_mirror({"name": "YZ", "plane": {"origin": [0, 0, 0], "normal": [1, 0, 0]}})
+    header = push(block, x_face(block, 1), distance)
+    assert [pinned["value"] for pinned in header["pinned"]] == pytest.approx([40 + 2 * distance])

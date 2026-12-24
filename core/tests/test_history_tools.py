@@ -9,7 +9,7 @@ from OCP.TopoDS import TopoDS_Shape
 
 from pliable import pinneddims, pinrefs
 from pliable.document import Document
-from pliable.facehistory import _shapes, successors
+from pliable.facehistory import shapes_of, successors
 from pliable.ops import planar_normal
 from pliable.tools import TOOLS, Selection
 from pliable.topology import Topology
@@ -109,7 +109,7 @@ def test_a_shell_keeps_the_outside_and_makes_the_inside_from_it():
     before, after, result = edited(box(), "shell", {"thickness": 2.0}, lambda t: Selection(faces=[facing(t, 0, 0, 1)]))
     went = one_to_one(before, after, result)  # the opened face became the rim
     for old, new in went.items():
-        inner = [after.face_id(f) for f in _shapes(result.history.Generated(before.face(old)))]
+        inner = [after.face_id(f) for f in shapes_of(result.history.Generated(before.face(old)))]
         assert len(inner) == (0 if old == facing(before, 0, 0, 1) else 1)
         assert middle(after.face(new)) == pytest.approx(middle(before.face(old)), abs=1.5)
         for i in inner:
@@ -144,7 +144,7 @@ def test_a_copy_is_new_and_knows_its_original(tool, params):
     assert after.face_count == 2 * before.face_count
     for old, new in went.items():
         assert middle(after.face(new)) == pytest.approx(middle(before.face(old)), abs=1e-6)  # the name stays with the original
-    parents = {after.face_id(f): i for i, face in before.faces() for f in _shapes(result.history.Generated(face))}
+    parents = {after.face_id(f): i for i, face in before.faces() for f in shapes_of(result.history.Generated(face))}
     assert sorted(parents) == sorted(set(range(after.face_count)) - set(went.values()))
 
 
@@ -154,7 +154,7 @@ def test_copied_holes_leave_the_names_of_the_original_alone():
     went = one_to_one(before, after, result)
     wall = next(i for i, f in before.faces() if planar_normal(f) is None)
     assert middle(after.face(went[wall]))[0] == pytest.approx(-20)
-    assert len(_shapes(result.history.Generated(before.face(wall)))) == 2
+    assert len(shapes_of(result.history.Generated(before.face(wall)))) == 2
 
 
 @pytest.mark.parametrize("params", [{"distance": 5.0}, {"distance": -5.0}, {"distance": 5.0, "symmetric": 1.0}])
