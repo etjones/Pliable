@@ -157,6 +157,23 @@ def test_copied_holes_leave_the_names_of_the_original_alone():
     assert len(_shapes(result.history.Generated(before.face(wall)))) == 2
 
 
+@pytest.mark.parametrize("params", [{"distance": 5.0}, {"distance": -5.0}, {"distance": 5.0, "symmetric": 1.0}])
+def test_a_pad_kept_as_a_new_body_leaves_the_pulled_face_its_name(params):
+    """The body and the pad share the pulled face: one face of the result, not two parts of a split one."""
+    before, after, result = edited(box(), "push_pull", {**params, "mode": "new"}, end)
+    went = one_to_one(before, after, result)
+    for old, new in went.items():
+        assert middle(after.face(new)) == pytest.approx(middle(before.face(old)), abs=1e-6)
+
+
+def test_a_pad_pulled_up_to_a_face_as_a_new_body_leaves_the_pulled_face_its_name():
+    before = Document(two_bodies()).current
+    pulled, target = min(((i, j) for i, f in before.faces() for j, g in before.faces() if (n := planar_normal(f)) is not None and (m := planar_normal(g)) is not None
+        and n.X() > 0.9 and m.X() < -0.9 and middle(g)[0] > middle(f)[0] + 1), key=lambda pair: middle(before.face(pair[1]))[0])
+    result = TOOLS["push_pull"].execute(before, Selection(faces=[pulled]), {"distance": 1.0, "mode": "new", "extent": "face", "target": target}, preview=False)
+    one_to_one(before, Topology(result.shape, bodies=()), result)
+
+
 def test_an_extruded_edge_leaves_the_body_alone():
     before, after, result = edited(box(), "extrude_edge", {"dx": 1.0, "dy": 1.0, "dz": 1.0}, lambda t: Selection(edges=[0]))
     one_to_one(before, after, result)

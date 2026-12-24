@@ -207,11 +207,12 @@ def traced(before: TopoDS_Shape, after: TopoDS_Shape, made: list) -> BRepTools_H
     for position, face in enumerate(inputs):
         labels.add(face, frozenset({position}), frozenset())
     _propagate(labels, _histories(made))
-    history, reached = BRepTools_History(), set()
+    history, reached, told = BRepTools_History(), set(), set()
     for face in sub_shapes(after, TopAbs_FACE):
         i = labels.find(face)
-        if i is None:
-            continue  # new: nothing made it from an input face
+        if i is None or i in told:
+            continue  # new (nothing made it from an input face), or a face two bodies share, met again in the second
+        told.add(i)
         _, kept, parents = labels.items[i]
         same = [p for p in kept if inputs[p].IsSame(face)]
         if same:
