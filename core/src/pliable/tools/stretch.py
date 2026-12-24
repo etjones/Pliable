@@ -21,6 +21,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound
 from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as ShapeIndexedMap
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 
+from ..facehistory import record, record_replacement
 from ..ops import face_handle_point, MIN_DISTANCE, OperationError, OpResult, planar_normal, solids_of
 from ..facemerge import merge_faces
 from ..stretch.falloff import CURVATURE, TANGENT
@@ -122,18 +123,20 @@ def shift_vertices(solid, moved_vertices: ShapeIndexedMap, offset):
     shift = offset if callable(offset) else (lambda v: offset if moved_vertices.Contains(v) else None)
     faces = [TopoDS.Face(f) for f in _shapes(solid, TopAbs_FACE)]
     sewing = BRepBuilderAPI_Sewing(1e-6)
-    moving = 0
+    moving, sewn = 0, []  # sewn: (old face, the face sewn in its place)
     for face in faces:
         any_moved, all_moved = _touches(face, moved_vertices)
         if all_moved and not callable(offset):
             moving += 1
             transform = gp_Trsf()
             transform.SetTranslation(offset)
-            sewing.Add(BRepBuilderAPI_Transform(face, transform, True).Shape())
+            placed = BRepBuilderAPI_Transform(face, transform, True).Shape()
         elif any_moved:
-            sewing.Add(_refit(face, shift))
+            placed = _refit(face, shift)
         else:
-            sewing.Add(face)
+            placed = face
+        sewing.Add(placed)
+        sewn.append((face, placed))
     if moving == len(faces):
         raise OperationError("Every face is selected, which is a move, not a stretch")
     sewing.Perform()
@@ -146,6 +149,8 @@ def shift_vertices(solid, moved_vertices: ShapeIndexedMap, offset):
     from ..shared.solids import _volume
     if _volume(result) <= 0 or not is_valid(result):
         raise OperationError("The stretched solid is not valid." + REFUSED)
+    record_replacement([(face, sewing.ModifiedSubShape(placed)) for face, placed in sewn])
+    record(fixer.Context())
     return result
 
 
@@ -157,11 +162,14 @@ def insert_solid(solid, end_face, offset: gp_Vec):
     along = gp_Vec(normal).Dot(offset)
     if abs(along) < MIN_DISTANCE or (offset - gp_Vec(normal).Multiplied(along)).Magnitude() > 1e-6:
         raise OperationError("Insert moves the end straight along its normal; the offset must be in that direction")
-    prism = BRepPrimAPI_MakePrism(end_face, offset).Shape()
+    extrusion = BRepPrimAPI_MakePrism(end_face, offset)
+    prism = extrusion.Shape()
     operation = BRepAlgoAPI_Fuse(solid, prism) if along > 0 else BRepAlgoAPI_Cut(solid, prism)
     operation.Build()
     if not operation.IsDone() or operation.Shape().IsNull():
         raise OperationError("Could not insert along this end")
+    record(operation)
+    record_replacement([(end_face, extrusion.LastShape())])
     return operation.Shape()
 
 

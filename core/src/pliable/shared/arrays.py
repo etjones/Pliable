@@ -5,6 +5,7 @@ from OCP.TopoDS import TopoDS_Shape
 from OCP.gp import gp_Trsf, gp_Vec
 
 from .bodycut import fuse_reachable_bodies
+from ..facehistory import record_offspring
 from ..ops import OperationError, OpResult, solids_of
 from .bodies import _open_shape, _restore_closed
 from .solids import _combine, _compound, _faces_of, finish
@@ -81,12 +82,19 @@ def _feature_holes(topology, selection) -> list:
         return []
 
 
+def _copy_at(source: TopoDS_Shape, trsf: gp_Trsf) -> TopoDS_Shape:
+    """A copy of `source` at `trsf`, its faces reported as made from the source's."""
+    maker = BRepBuilderAPI_Transform(source, trsf, True)
+    record_offspring(maker, source)
+    return maker.Shape()
+
+
 def _fuse_feature_copies(topology, selection, holes: list, transforms: list[gp_Trsf]) -> OpResult:
     """Cut or fuse a transformed copy of each hole or boss for every transform (one boolean per transform and kind, so copies that touch each other stay valid)."""
     result = _open_shape(topology, selection, True)
     for trsf in transforms:
         for boss in (False, True):
-            solids = [BRepBuilderAPI_Transform(getattr(h, "cutter", None) or h.solid(), trsf, True).Shape() for h in holes if h.boss == boss]
+            solids = [_copy_at(getattr(h, "cutter", None) or h.solid(), trsf) for h in holes if h.boss == boss]
             if solids:
                 result = _combine(result, _compound(solids), fuse=boss)
     return _restore_closed(topology, finish(result), selection, True)
@@ -99,6 +107,6 @@ def _fuse_copies(topology, selection, transforms: list[gp_Trsf]) -> OpResult:
     source = _array_source(topology, selection)
     result = _open_shape(topology, selection, True)
     for trsf in transforms:
-        copy = BRepBuilderAPI_Transform(source, trsf, True).Shape()
+        copy = _copy_at(source, trsf)
         result = fuse_reachable_bodies(result, copy) if solids_of(result) else copy
     return _restore_closed(topology, finish(result), selection, True)

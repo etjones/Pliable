@@ -226,7 +226,8 @@ def follow(before: Topology, after: Topology, result: OpResult, pinned: list[dic
         if not intact(before, entry):
             continue
         carried = _carried(after, entry, result.moved) if result.moved else entry
-        settled = _settled(before, after, tracked, carried, result.history)
+        # A carried dimension is already where the move put it: tracing it again would read its new place as an old one.
+        settled = _settled(before, after, tracked, carried, result.history if carried is entry else None)
         if settled is not None:
             held.append(settled)
     return held

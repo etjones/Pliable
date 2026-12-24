@@ -110,7 +110,14 @@ def test_a_preview_of_such_an_edit_says_nothing_and_records_nothing(block: Sessi
     assert len(block.document.pinned_list()) == 1
 
 
-def test_faces_that_cannot_be_told_apart_after_an_edit_drop_the_dimension() -> None:
+def test_a_face_that_turns_drops_the_dimension(block: Session) -> None:
+    pin_width(block)
+    header = decode_binary(block.handle({"type": "tool_commit", "tool": "draft", "selection": {"faces": [x_face(block, 1)]}, "params": {"angle": 3}}))[0]
+    assert header["pinned"] == []
+    assert "pinned dimension was removed" in header["pinned_note"]
+
+
+def test_an_offset_body_keeps_a_dimension_only_the_history_can_follow() -> None:
     bracket = Session()
     bracket.handle({"type": "open_demo", "name": "bracket"})
     for edge, _ in bracket.document.current.edges():
@@ -122,8 +129,7 @@ def test_faces_that_cannot_be_told_apart_after_an_edit_drop_the_dimension() -> N
             break
         bracket.handle({"type": "pin_remove", "pin_id": bracket.document.pinned_list()[0]["id"]})
     header = decode_binary(bracket.handle({"type": "tool_commit", "tool": "offset_body", "selection": {}, "params": {"distance": 1}}))[0]
-    assert header["pinned"] == []
-    assert "pinned dimension was removed" in header["pinned_note"]
+    assert [pinned["value"] for pinned in header["pinned"]] == pytest.approx([12])
 
 
 def test_undo_and_redo_carry_the_pinned_dimension(block: Session) -> None:

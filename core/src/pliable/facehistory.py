@@ -10,7 +10,7 @@ removed, or no entry (the same face, unchanged). A result face nothing explains 
 Faces only; nothing is replayed and no document framework is used. See docs/protocol.md ("Keep the face history").
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -66,16 +66,55 @@ def record_copy(copy: Any, source: TopoDS_Shape) -> None:
     record(Copied(copy, source))
 
 
+class _Pairs:
+    """(Old face, new face) pairs a tool reports, worked out only when the run is traced."""
+
+    def __init__(self, pairs: Callable[[], Iterable[tuple[TopoDS_Shape, TopoDS_Shape]]], generated: bool = False) -> None:
+        self.pairs, self.generated = pairs, generated
+
+
+class _PairTable:
+    """The history of all the pairs of a run, asked like a kernel history. One table, so an array of many copies is not
+    asked copy by copy; plain lists, because reading a kernel list of several faces from Python is slow."""
+
+    def __init__(self, reported: list[_Pairs]) -> None:
+        self._found: dict[bool, dict[int, list[tuple[TopoDS_Shape, TopoDS_Shape]]]] = {False: {}, True: {}}
+        for item in reported:
+            for old, new in item.pairs():
+                self._found[item.generated].setdefault(hash(old), []).append((old, new))
+
+    def _of(self, shape: TopoDS_Shape, generated: bool) -> list[TopoDS_Shape]:
+        return [new for old, new in self._found[generated].get(hash(shape), ()) if old.IsSame(shape)]
+
+    def Modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return self._of(shape, False)
+
+    def Generated(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return self._of(shape, True)
+
+
+def record_placed(before: TopoDS_Shape, after: TopoDS_Shape) -> None:
+    """Report that `after` is `before` put somewhere else (`Moved` with a location): the same faces in the same order."""
+    record(_Pairs(lambda: zip(sub_shapes(before, TopAbs_FACE), sub_shapes(after, TopAbs_FACE), strict=True)))
+
+
+def record_offset(maker: Any, source: TopoDS_Shape) -> None:
+    """Report an offset of the whole of `source`. The kernel calls each moved face generated from the old one; to the
+    user it is the old face, further out or in. The rounds an offset adds along edges and corners stay new faces."""
+    record(_Pairs(lambda: ((face, new) for face in sub_shapes(source, TopAbs_FACE) for new in _query(maker, "Generated", face))))
+
+
+def record_offspring(copy: Any, source: TopoDS_Shape) -> None:
+    """Report a copy (a transform or a BRepBuilderAPI_Copy of `source`) that is added beside the original: its faces are
+    new faces made from the original's, so the original keeps being the old face and the copy only knows its parent."""
+    record(_Pairs(lambda: ((face, copy.ModifiedShape(face)) for face in sub_shapes(source, TopAbs_FACE)), generated=True))
+
+
 def record_replacement(pairs: list[tuple[TopoDS_Shape, TopoDS_Shape]]) -> None:
     """Report the (old face, new face) pairs where the tool makes a new face the user would call the old one, such as
     the end of a push/pull: the old face then reads as modified into the new one instead of removed. Only for a face
     the tool takes away; the new face may still be cut, merged or lost by the operations after it."""
-    if _made.get() is None or not pairs:
-        return
-    history = BRepTools_History()
-    for old, new in pairs:
-        history.AddModified(old, new)
-    record(history)
+    record(_Pairs(lambda: pairs))
 
 
 def recorded() -> list | None:
@@ -88,8 +127,15 @@ def _history(maker: Any) -> Any:
     return history() if history is not None else maker
 
 
+def _histories(made: list) -> list:
+    """The histories of the operations `made`, all reported pairs as one."""
+    return [_PairTable([m for m in made if isinstance(m, _Pairs)])] + [_history(m) for m in made if not isinstance(m, _Pairs)]
+
+
 def _shapes(found: Any) -> list[TopoDS_Shape]:
     """The shapes of an OCCT list; First/Last avoid iterating, which is about a hundred times slower from Python."""
+    if isinstance(found, list):
+        return found
     size = found.Size()
     if size == 0:
         return []
@@ -109,10 +155,11 @@ def _query(history: Any, method: str, shape: TopoDS_Shape) -> list[TopoDS_Shape]
 
 
 class _Labels:
-    """Faces met while tracing, each with the input faces it descends from and whether any step generated it."""
+    """Faces met while tracing, each with the input faces it is (`kept`: only Modified steps lead to it) and the input
+    faces it was made from (`made`: some step on the way generated it)."""
 
     def __init__(self) -> None:
-        self.items: list[list] = []  # [face, sources (frozenset of input positions), generated]
+        self.items: list[tuple[TopoDS_Shape, frozenset, frozenset]] = []  # (face, kept, made), as input positions
         self._buckets: dict[int, list[int]] = {}
 
     def find(self, shape: TopoDS_Shape) -> int | None:
@@ -121,16 +168,16 @@ class _Labels:
                 return i
         return None
 
-    def add(self, shape: TopoDS_Shape, sources: frozenset, generated: bool) -> bool:
+    def add(self, shape: TopoDS_Shape, kept: frozenset, made: frozenset) -> bool:
         i = self.find(shape)
         if i is None:
             self._buckets.setdefault(hash(shape), []).append(len(self.items))
-            self.items.append([shape, sources, generated])
+            self.items.append((shape, kept, made))
             return True
-        _, old, was = self.items[i]
-        if sources <= old and was <= generated:
+        _, was_kept, was_made = self.items[i]
+        if kept <= was_kept and made <= was_made:
             return False
-        self.items[i] = [shape, old | sources, was and generated]
+        self.items[i] = (shape, was_kept | kept, was_made | made)
         return True
 
 
@@ -141,13 +188,14 @@ def _propagate(labels: _Labels, histories: list) -> None:
         changed = False
         for history, seen in zip(histories, asked):
             for i in range(len(labels.items)):
-                face, sources, generated = labels.items[i]
-                if seen.get(i) == (sources, generated):
+                face, kept, made = labels.items[i]
+                if seen.get(i) == (kept, made):
                     continue
-                seen[i] = (sources, generated)
-                for method, makes in (("Modified", generated), ("Generated", True)):
-                    for new in _query(history, method, face):
-                        changed |= labels.add(new, sources, makes)
+                seen[i] = (kept, made)
+                for new in _query(history, "Modified", face):
+                    changed |= labels.add(new, kept, made)
+                for new in _query(history, "Generated", face):
+                    changed |= labels.add(new, frozenset(), kept | made)
         if not changed:
             return
 
@@ -157,21 +205,23 @@ def traced(before: TopoDS_Shape, after: TopoDS_Shape, made: list) -> BRepTools_H
     inputs = sub_shapes(before, TopAbs_FACE)
     labels = _Labels()
     for position, face in enumerate(inputs):
-        labels.add(face, frozenset({position}), False)
-    _propagate(labels, [_history(m) for m in made])
+        labels.add(face, frozenset({position}), frozenset())
+    _propagate(labels, _histories(made))
     history, reached = BRepTools_History(), set()
     for face in sub_shapes(after, TopAbs_FACE):
         i = labels.find(face)
         if i is None:
             continue  # new: nothing made it from an input face
-        _, sources, generated = labels.items[i]
-        same = [p for p in sources if inputs[p].IsSame(face)]
+        _, kept, parents = labels.items[i]
+        same = [p for p in kept if inputs[p].IsSame(face)]
         if same:
             reached.update(same)
             continue
-        for p in sources:
-            (history.AddGenerated if generated else history.AddModified)(inputs[p], face)
-            reached.add(p)
+        for p in kept:
+            history.AddModified(inputs[p], face)
+        for p in parents - kept:
+            history.AddGenerated(inputs[p], face)
+        reached |= kept | parents
     for position, face in enumerate(inputs):
         if position not in reached:
             history.Remove(face)

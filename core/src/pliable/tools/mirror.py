@@ -3,6 +3,7 @@
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
+from ..facehistory import record_offspring
 from ..shared.bodycut import fuse_reachable_bodies
 from ..ops import OperationError, solids_of
 from ..shared.bodies import _body_bounds, _chosen_solids, _open_shape, _restore_closed
@@ -77,5 +78,7 @@ class Mirror(_PlanarFace):
         source = base = _open_shape(topology, selection, True)  # the copy joins the visible unlocked bodies only
         if selection.bodies:
             source = _compound(_chosen_solids(topology, Selection(bodies=selection.bodies)))
-        mirrored = BRepBuilderAPI_Transform(source, transform, True).Shape()
+        maker = BRepBuilderAPI_Transform(source, transform, True)
+        record_offspring(maker, source)
+        mirrored = maker.Shape()
         return _restore_closed(topology, finish(fuse_reachable_bodies(base, mirrored) if solids_of(base) else mirrored), selection, True)

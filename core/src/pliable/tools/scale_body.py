@@ -5,6 +5,7 @@ import math
 from OCP.BRepBuilderAPI import BRepBuilderAPI_GTransform, BRepBuilderAPI_Transform
 from OCP.gp import gp_GTrsf, gp_Mat, gp_Pnt, gp_Trsf, gp_XYZ
 
+from ..facehistory import record_copy
 from ..ops import OperationError
 from ..shared.solids import finish
 from ..shared.bodies import _body_bounds, _on_bodies, _pivot_point
@@ -57,7 +58,9 @@ class ScaleBody(Tool):
         def scale(shape, centre=None):
             if uneven:
                 return _scale_axes(shape, factors, centre or gp_Pnt(0, 0, 0))
-            return BRepBuilderAPI_Transform(shape, scaling(centre), True).Shape()
+            maker = BRepBuilderAPI_Transform(shape, scaling(centre), True)
+            record_copy(maker, shape)
+            return maker.Shape()
 
         record: dict = {}
         result = finish(_on_bodies(topology, selection, scale, pivot=True, trsf=None if uneven else scaling, record=record))
@@ -73,7 +76,9 @@ def _scale_axes(shape, factors, centre):
 
     # A body that was moved or turned is the same geometry placed by a location (see MoveBody); BRepBuilderAPI_GTransform mishandles a located shape and
     # returns an invalid one, so the location is first baked into a copy of the geometry.
-    shape = BRepBuilderAPI_Copy(shape, True, False).Shape()
+    copy = BRepBuilderAPI_Copy(shape, True, False)
+    record_copy(copy, shape)
+    shape = copy.Shape()
     matrix = gp_Mat(factors[0], 0, 0, 0, factors[1], 0, 0, 0, factors[2])
     about = gp_GTrsf()
     about.SetVectorialPart(matrix)
@@ -81,4 +86,5 @@ def _scale_axes(shape, factors, centre):
     made = BRepBuilderAPI_GTransform(shape, about, True)
     if not made.IsDone() or not BRepCheck_Analyzer(made.Shape()).IsValid():
         raise OperationError("Scaling by different factors failed on this shape; the model is unchanged")
+    record_copy(made, shape)
     return made.Shape()

@@ -5,6 +5,7 @@ import math
 from OCP.TopLoc import TopLoc_Location
 from OCP.gp import gp_Ax1, gp_Dir, gp_Trsf, gp_Vec
 
+from ..facehistory import record_copy, record_offspring, record_placed
 from ..mergememo import merge_remembering
 from ..mergescope import changed_solids, merge_settled
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_Transform
@@ -97,7 +98,12 @@ def move_handles(lo, hi, values, scale=True) -> list:
 def _as_copies(topology, placed) -> OpResult:
     """Apply to "Copy": every body the change reached stays as it was and a new, separate body with the change is added after the others (not merged with what it overlaps)."""
     original, changed = solids_of(topology.shape), solids_of(placed)
-    copies = [(BRepBuilderAPI_Copy(new, True).Shape(), index) for index, (old, new) in enumerate(zip(original, changed)) if len(original) == len(changed) and not new.IsSame(old)]
+    copies = []
+    for index, (old, new) in enumerate(zip(original, changed)):
+        if len(original) == len(changed) and not new.IsSame(old):
+            copy = BRepBuilderAPI_Copy(new, True)
+            record_offspring(copy, new)
+            copies.append((copy.Shape(), index))
     result = OpResult(_compound_of(original + [solid for solid, _ in copies]), [])
     result.unified = True  # the originals are not touched, and the copies must not merge with them
     result.copies = copies
@@ -161,16 +167,22 @@ class MoveBody(Tool):
             """Scale (the same in every direction only), then turn about `centre` (the body's own, else the whole model's) by rx, ry, rz in that order, then shift."""
             return turn_and_shift(middle(centre), offset, angles, factors[0] if scaled and not uneven else 1.0)
 
+        def put(shape, trsf):
+            placed = shape.Moved(TopLoc_Location(trsf))
+            record_placed(shape, placed)
+            return placed
+
         def change(shape, centre=None):
             if scaled:
                 # A scale changes the geometry, so the shape is rebuilt (a different factor on each axis rebuilds the surfaces as splines, as Scale body did)
                 if uneven:
-                    shape = _scale_axes(shape, factors, middle(centre))
-                    return shape.Moved(TopLoc_Location(turn_and_shift(middle(centre), offset, angles)))
-                return BRepBuilderAPI_Transform(shape, move_trsf(centre), True).Shape()
+                    return put(_scale_axes(shape, factors, middle(centre)), turn_and_shift(middle(centre), offset, angles))
+                maker = BRepBuilderAPI_Transform(shape, move_trsf(centre), True)
+                record_copy(maker, shape)
+                return maker.Shape()
             # Placed, not copied: the shape keeps its geometry and its triangulation, and the move is its location (a move and
             # a turn are rigid, which a location can hold)
-            return shape.Moved(TopLoc_Location(move_trsf(centre)))
+            return put(shape, move_trsf(centre))
 
         record: dict = {}
         placed = _on_bodies(topology, selection, change, pivot=True, trsf=None if uneven else move_trsf, record=record, centre_always=True)
