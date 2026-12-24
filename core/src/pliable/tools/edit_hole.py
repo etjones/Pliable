@@ -6,6 +6,7 @@ from OCP.gp import gp_Vec
 
 from ..feature_finder import require_hole
 from ..hole_rebuild import hole_cutter, rebuild_hole
+from ..holehints import record_copied_hole
 from ..holes import follow_cylinder
 from ..ops import MIN_DISTANCE, OperationError, OpResult
 from ..shared.feature_copy import COPY, place_copies, unmoved_copy, wants_copy
@@ -92,6 +93,7 @@ class EditHole(_HoleTool):
             return unmoved_copy(topology.shape, faces, preview)
         whole = None if changes else require_hole(topology, **_target(selection)).cutter
         solid = _moved(whole[0], offset) if whole else hole_cutter(topology.shape, info, offset, **changes)
+        record_copied_hole(faces, info, solid, offset, changes)
         result = place_copies(topology.shape, [(solid, False)], faces, preview)
         if not result.notice:
             radius = changes["diameter"] / 2 if "diameter" in changes else None

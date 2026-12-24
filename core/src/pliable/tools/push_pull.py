@@ -104,6 +104,7 @@ def _run_as_copy(tool, topology, selection, values, preview):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
     from OCP.TopoDS import TopoDS, TopoDS_Compound
 
+    from ..facehistory import record_offspring
     from ..ops import _contains, _faces_of, solids_of, unify_result
     from ..topology import Topology
     from .base import Selection
@@ -131,6 +132,7 @@ def _run_as_copy(tool, topology, selection, values, preview):
             continue  # nothing changed in this one
         copier = BRepBuilderAPI_Copy()
         copier.Perform(solid, True)
+        record_offspring(copier, solid)
         changed.append(copier.Shape())
         tracked += [TopoDS.Face(copier.ModifiedShape(f)) for f in result.tracked_faces if any(f.IsSame(g) for g in _faces_of(solid))]
     if not changed:

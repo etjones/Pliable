@@ -123,7 +123,9 @@ class ToolHandlers:
             with recording() as made:
                 mirrored = mirror_result(topology.shape, result, document.mirror["plane"])
             if mirrored is not result and result.history is not None:
-                mirrored.history = chained(result.history, traced(result.shape, mirrored.shape, made))  # the repeated change's faces too
+                repeat = traced(result.shape, mirrored.shape, made)
+                mirrored.repeated = (result.shape, repeat)
+                mirrored.history = chained(result.history, repeat)  # the repeated change's faces too
             result = mirrored
         timings = {"opMs": _ms(start)}
         body_kind, ordered = tool.body_kind, tool.keeps_body_order
@@ -131,7 +133,7 @@ class ToolHandlers:
         names = copy_namer(topology, result) if result.copies else None  # a Copy run: the new bodies are named like Duplicate names them
         pinned_before = document.pinned_list()
         pinned_dims = pinneddims.follow(topology, document.preview(result.shape, body_kind, ordered, change=change, names=names), result, pinned_before) if pinned_before else []
-        target = document.commit(result.shape, body_kind, ordered, names=names, change=change, pinned=pinned_dims if pinned_before else None, history=result.history) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
+        target = document.commit(result.shape, body_kind, ordered, names=names, change=change, pinned=pinned_dims if pinned_before else None, history=result.history, repeated=result.repeated) if commit else document.preview(result.shape, body_kind, ordered, change=change, names=names)
         target.merged = result.merged
         if was_merged:
             carry_memo(topology, target)

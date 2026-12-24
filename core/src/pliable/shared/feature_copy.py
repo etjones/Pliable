@@ -1,7 +1,7 @@
 """Apply to: Copy on the hole and boss move tools: the original stays and a moved copy is cut (a hole) or fused (a boss) beside it."""
 
 from OCP.TopoDS import TopoDS_Shape
-from OCP.gp import gp_Vec
+from OCP.gp import gp_Trsf, gp_Vec
 
 from ..feature_finder import selected_features
 from ..holes import follow_cylinder
@@ -9,8 +9,8 @@ from ..ops import MIN_DISTANCE, OpResult, solids_of
 from ..pushpull_modes import nothing_to_subtract
 from ..tools import Param
 from ..volume import volume_of
-from .arrays import _feature_holes
-from .solids import _combine, _compound, _moved, finish
+from .arrays import _copy_at, _feature_holes, _feature_solid
+from .solids import _combine, _compound, finish
 
 COPY = Param("copy", "number", 0)
 NO_MOVE = "Move the copy away from the original first"
@@ -61,7 +61,9 @@ def copy_selected(topology, selection, offset: gp_Vec, preview: bool, radius: fl
     holes = _feature_holes(topology, selection)
     if not holes:
         selected_features(topology, selection)  # raises with the reason the selection is not round walls
-    placed = [(_moved(getattr(h, "cutter", None) or h.solid(radius if h.boss else None), offset), h.boss) for h in holes]
+    move = gp_Trsf()
+    move.SetTranslation(offset)
+    placed = [(_copy_at(_feature_solid(h, radius if h.boss else None), move), h.boss) for h in holes]
     result = place_copies(topology.shape, placed, faces, preview)
     if not result.notice:
         for face in faces:

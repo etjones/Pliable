@@ -61,6 +61,8 @@ class OpResult:
     copies: list = field(default_factory=list)
     # Where each face of the tool's input went (facehistory.py): set by Tool.execute on a commit (and on a preview when asked).
     history: BRepTools_History | None = None
+    # Mirror mode: the shape before the change was repeated on the other side, and the face history of the repeat from it.
+    repeated: tuple[TopoDS_Shape, BRepTools_History] | None = None
 
 
 def _follow(history_op, shapes: list[TopoDS_Shape]) -> list[TopoDS_Shape]:
