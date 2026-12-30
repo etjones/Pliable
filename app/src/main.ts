@@ -33,6 +33,12 @@ import { IS_MAC } from "./platform.ts";
 import { resolvePick } from "./pulldir.ts";
 import { edgeMiddle } from "./edgepick.ts";
 import { DatumPlanes } from "./datumplanes.ts";
+import { ImagePlanes } from "./imageplanes.ts";
+import { ImageScaleMode } from "./imagescale.ts";
+import { ImageCard } from "./imagecard.ts";
+import { ImageMove } from "./imagemove.ts";
+import { addImage, chooseImage } from "./imageimport.ts";
+import type { ImageEntry } from "./imagemath.ts";
 import type { DatumPlane, MirrorMode } from "./datumcorners.ts";
 import { connectCore } from "./coreconnect.ts";
 import { installHoleCentreMove } from "./holecentremove.ts";
@@ -42,6 +48,9 @@ import { MeasurePanel, type MeasureReply } from "./measure.ts";
 import { KeyRouter } from "./keyrouter.ts";
 import { HintLine } from "./hints.ts";
 import { exportAs as saveModel, installFileOpening } from "./filesave.ts";
+import { askUnsaved } from "./closeprompt.ts";
+import { takeSavedName } from "./shellsave.ts";
+import { installShellMenu, type FileCommandId, type MenuWindow } from "./shellmenu.ts";
 import { askApplyOrDiscard, isArrayTool } from "./arrayprompt.ts";
 import { askRestore, dismissRestorePrompt } from "./restoreprompt.ts";
 import { app, bodyView } from "./appstate.ts";
@@ -64,6 +73,7 @@ import { bodiesOf } from "./visibility.ts";
 import { createSelection } from "./selection.ts";
 import { SidePanel } from "./sidepanel.ts";
 import { createModelView } from "./modelview.ts";
+import { createPinnedDims } from "./pinneddimwire.ts";
 import { createItemDrag } from "./itemdrag.ts";
 import { createPushPullCard } from "./pushpullwire.ts";
 import { createHoleEditor, type HoleReply } from "./holeeditorcard.ts";
@@ -73,7 +83,8 @@ import { withoutHelpers } from "./layout.ts";
 import { modeGroupOf, modeGroupTools, modeHeader, MODE_MEMBERS } from "./modetools.ts";
 import { keyNames } from "./platform.ts";
 import { createTestHook } from "./testhook.ts";
-import { hasUnsavedWork, pageTitle } from "./unsaved.ts";
+import { hasUnsavedWork, pageTitle, projectBaseName } from "./unsaved.ts";
+import { type ProjectFile, afterSave, asking, openedFrom, titleName } from "./projectfile.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = $("status");
@@ -230,12 +241,12 @@ function refinedHas(id: string): boolean {
 
 /** Tools usable with the current selection: counts checked here, the core's extra checks once it replies. */
 function usableTools(): ToolInfo[] {
-  return listedTools().filter((t) => (acceptsSelection(t, expand(t, app.currentSels)) || acceptsWithRail(t, expand(t, app.currentSels), app.chosenSketch) || (t.id === "move_body" && movableSketch() !== null)) && (app.refined === null || refinedHas(t.id)));
+  return listedTools().filter((t) => (acceptsSelection(t, expand(t, app.currentSels)) || acceptsWithRail(t, expand(t, app.currentSels), app.chosenSketch) || (t.id === "move_body" && movableObject())) && (app.refined === null || refinedHas(t.id)));
 }
 
 /** Whether the selection has what the tool takes (the counts, the chosen rail or a movable sketch), whatever the core adds. */
 function fitsSelection(t: ToolInfo): boolean {
-  return acceptsSelection(t, expand(t, app.currentSels)) || acceptsWithRail(t, expand(t, app.currentSels), app.chosenSketch) || (t.id === "move_body" && movableSketch() !== null);
+  return acceptsSelection(t, expand(t, app.currentSels)) || acceptsWithRail(t, expand(t, app.currentSels), app.chosenSketch) || (t.id === "move_body" && movableObject());
 }
 
 /** A tool chosen in the drawer: with a fitting selection it starts as usual; otherwise it waits and says what to select. */
@@ -272,6 +283,14 @@ function movableSketch(): number | null {
   if (pending && app.committed === pending.mesh && app.currentSels.length > 0 && app.currentSels.every((s) => s.kind === "face" && pending.faces.includes(s.id))) return pending.sketchId;
   if (app.chosenSketch !== null && app.currentSels.length === 0) return app.chosenSketch; // chosen with Shift+click on its curve, nothing else selected
   return null;
+}
+/** The image row last clicked: Move/Rotate moves its picture (see imagemove.ts). */
+function movableImage(): number | null {
+  return app.pickedRow?.list === "image" ? app.pickedRow.id : null;
+}
+/** Whether Move/Rotate has a sketch or an image to move. */
+function movableObject(): boolean {
+  return movableSketch() !== null || movableImage() !== null;
 }
 /** The kept sketch chosen with Shift or Ctrl+click on its curve in the view; kept beside the face and edge selection. */
 function setChosenSketch(id: number | null) {
@@ -544,6 +563,11 @@ function armTool(tool: ToolInfo, surface: Surface) {
     if (member) toolPanel.openForm(member, {}, surface);
     return;
   }
+  const movableImg = tool.id === "move_body" ? movableImage() : null;
+  if (movableImg !== null) {
+    imageMove.open(tool, movableImg, surface);
+    return;
+  }
   const movable = tool.id === "move_body" ? movableSketch() : null;
   if (movable !== null) {
     void openSketchMove(tool, movable, surface);
@@ -630,6 +654,7 @@ const { setSelection, selectionPayload, mappedSelection, showReadout } = createS
   get toolPanel() { return toolPanel; },
   get bodyList() { return bodyList; },
   renderChips, renderToolbar, renderSketchBar, settleOpenArray, dropPendingProfile, setChosenSketch, pickRow, refreshSelectionHandles, logOnce,
+  decorateMeasured: (dims) => pinnedDims.decorateMeasured(dims),
   selectionSettled() {
     const tool = waitingTool.take(fitsSelection); // the selection now fits the tool chosen before it
     if (tool) armTool(tool, "drawer");
@@ -641,8 +666,9 @@ const { setSelection, selectionPayload, mappedSelection, showReadout } = createS
 });
 
 /** Tells the list of kept sketches what the document holds; set once that list exists. */
-let onSketches: (list: { id: number; name: string; rev: number }[]) => void = () => { };
+let onSketches: (list: { id: number; name: string; rev: number; attached_image?: number }[]) => void = () => { };
 let onDatums: (list: DatumPlane[], mirror: MirrorMode | null) => void = () => { };
+let onImages: (list: ImageEntry[]) => void = () => { };
 
 const { show, syncHistoryButtons, setCommitted } = createModelView({
   viewport, core, status, dimensionOverlay, undoButton, redoButton, dev: DEV,
@@ -652,8 +678,16 @@ const { show, syncHistoryButtons, setCommitted } = createModelView({
   get loadedSample() { return loadedSample; },
   onSketches: (list) => onSketches(list),
   onDatums: (list, mirror) => onDatums(list, mirror),
+  onImages: (list) => onImages(list),
   setChosenSketch, setSelection,
+  onPinned: (pinned) => pinnedDims.onPinned(pinned),
   onHistoryChange: () => syncTitle(),
+});
+const pinnedDims = createPinnedDims({
+  overlay: dimensionOverlay,
+  request: (kind, args) => keptRequest(kind, args),
+  selection: () => selectionPayload(app.currentSels),
+  hidden: () => sketch.active,
 });
 
 async function load(name: string) {
@@ -836,6 +870,14 @@ viewport.fitInsets = () => {
   return { top: strip.height > 0 ? Math.max(0, strip.bottom - view.top + 8) : 0, right: 0, bottom: 0, left: 0 };
 };
 
+/** New, Open, Save and Save As: run by their keys and by the desktop app's File menu. */
+const fileCommands: Record<FileCommandId, () => void> = {
+  "file.new": () => $("newproject").click(),
+  "file.open": () => $("openproject").click(),
+  "file.save": () => void saveProject(),
+  "file.saveAs": () => void saveProject(true),
+};
+installShellMenu(window as MenuWindow, fileCommands);
 // Keyboard shortcuts: one router applies the policy in keys.ts (engagement, blur, repeat, entry, sketch) and runs these.
 const keys = new KeyRouter({
   viewport: $("viewport"),
@@ -858,6 +900,7 @@ const keys = new KeyRouter({
     "display.showAll": () => setVisibility("show"),
     "history.undo": () => void history("undo"),
     "history.redo": () => void history("redo"),
+    ...fileCommands,
     "sketch.smartDimension": () => sketch.chooseConstraint("Dimension"),
     ...Object.fromEntries(SKETCH_TOOL_KEYS.map((k) => [k.id, () => sketch.selectTool(nextToolForKey(k, sketch.activeTool, keyLastTool(k)))])),
     ...Object.fromEntries(SKETCH_CONSTRAINT_KEYS.map((k) => [k.id, () => (statefulGroupOf(k.constraint) ? void pressSlotKey(sketch, k.constraint) : sketch.chooseConstraint(k.constraint))])),
@@ -881,8 +924,14 @@ const PAGE_TITLE = document.title;
 const unsavedWork = () => hasUnsavedWork({ canUndo: app.modelHistory.undo, sketchOpen: sketch.active, state: app.modelState, saved: app.savedState });
 /** The title carries a mark while there is unsaved work; the desktop shell reads it to ask before it quits. */
 function syncTitle() {
-  const title = pageTitle(PAGE_TITLE, unsavedWork());
+  const title = pageTitle(PAGE_TITLE, unsavedWork(), titleName(projectFile));
   if (document.title !== title) document.title = title;
+}
+/** The project file the model was opened from or last saved to. The title names it once the desktop shell has written it. */
+let projectFile: ProjectFile = openedFrom(null);
+function setProjectFile(file: ProjectFile) {
+  projectFile = file;
+  syncTitle();
 }
 window.addEventListener("beforeunload", (e) => {
   if (leavePromptDisabled(import.meta.env.DEV, location.search)) return;
@@ -891,7 +940,8 @@ window.addEventListener("beforeunload", (e) => {
 
 installFileOpening(
   {
-    core, status, hasEdits: () => app.modelHistory.undo || sketch.active, setCommitted: (mesh, frame) => setCommitted(mesh as MeshData, frame),
+    core, status, closeCurrent, setCommitted: (mesh, frame) => setCommitted(mesh as MeshData, frame),
+    documentReplaced: (project) => setProjectFile(openedFrom(project)),
     endTool: () => {
       if (toolPanel.isOpen) toolPanel.close(false); // an open tool form would be applied to the new model by the selection reset
       armedTool = null;
@@ -909,12 +959,32 @@ installFileOpening(
 const exportAs = (request: string, extension: string, params: Record<string, unknown> = {}) => saveModel(core, status, loadedSample || "model", request, extension, params);
 
 $("export").addEventListener("click", () => exportAs("export_step", "step"));
-/** Save the project, and remember the state that was saved so leaving does not ask about it again. */
-async function saveProject() {
+/** Save the project, and remember the state that was saved so leaving does not ask about it again. In the desktop app a
+ *  project that the shell has written to a file is written over that file without asking; `ask` (Save As) takes the name
+ *  out of the title while saving, which makes the shell ask where to save. */
+async function saveProject(ask = false): Promise<boolean> {
   const state = app.modelState;
-  if (!(await exportAs("save_project", "plbl"))) return;
+  const before = projectFile;
+  const during = ask ? asking(before) : before;
+  setProjectFile(during);
+  const saved = await saveModel(core, status, projectBaseName(before.name, loadedSample || "model"), "save_project", "plbl", {}, before.name !== null);
+  const savedAs = takeSavedName();
+  if (projectFile !== during) return saved; // another model took this one's place while the save dialog was open
+  if (!saved) {
+    setProjectFile(before);
+    return false;
+  }
   app.savedState = state;
-  syncTitle();
+  setProjectFile(afterSave(before, ask, savedAs));
+  return true;
+}
+/** Close the current model so another can take its place. Unsaved work asks first: save it (the model is closed only once
+ *  it is saved), close anyway, or cancel. With nothing unsaved there is no question. False when the model stays. */
+async function closeCurrent(): Promise<boolean> {
+  if (!unsavedWork()) return true;
+  const answer = await askUnsaved();
+  if (answer === "save") return saveProject();
+  return answer === "discard";
 }
 $("saveproject").addEventListener("click", () => saveProject());
 const exportCad = $("exportcad") as HTMLSelectElement;
@@ -935,12 +1005,13 @@ exportMesh.addEventListener("change", () => {
   if (format) void exportMeshAs(format);
 });
 
-select.addEventListener("change", () => {
+select.addEventListener("change", async () => {
   const name = select.value;
   select.value = ""; // back to the prompt, so any sample (the first too) can be chosen again
   if (!name) return;
-  if (app.modelHistory.undo && !window.confirm("Opening a sample model replaces the current model and its undo history. Continue?")) return;
+  if (!(await closeCurrent())) return;
   loadedSample = name;
+  setProjectFile(openedFrom(null));
   load(name).catch((e) => (status.textContent = e.message));
 });
 
@@ -1006,6 +1077,12 @@ function commands(): Command[] {
     { label: "Mirror mode on: the selected face", scope: "file", keywords: ["symmetry", "symmetric", "mirror"], enabled: app.currentSels.length === 1 && app.currentSels[0].kind === "face", run: () => keptRequest("mirror_set", { face: app.currentSels[0].id, name: "Selected face" }) },
     ...datumPlanes.planes.map((d) => ({ label: `Mirror mode on: datum plane ${d.name}`, scope: "file" as const, keywords: ["symmetry", "symmetric", "mirror"], enabled: true, run: () => keptRequest("mirror_set", { datum_id: d.id }) })),
     { label: "Mirror mode off", scope: "file", keywords: ["symmetry", "symmetric", "mirror"], enabled: true, run: () => keptRequest("mirror_clear", {}) },
+    { label: "Import image (on the selected face, or the XY plane)", scope: "file", keywords: ["picture", "photo", "png", "jpg", "jpeg", "trace", "reference", "background", "drawing"], enabled: true, run: () => importImageHere() },
+    ...(["XY", "XZ", "YZ"] as const).map((plane) => ({ label: `Import image: ${plane} origin plane`, scope: "file" as const, keywords: ["picture", "photo", "png", "jpg", "trace", "reference", "drawing"], enabled: true, run: () => void importImage({ plane }) })),
+    { label: "Scale image (two points and a real distance)", scope: "file", keywords: ["picture", "resize", "measure", "calibrate", "trace"], enabled: app.pickedRow?.list === "image", run: () => imageScale.start(app.pickedRow!.id) },
+    { label: "Flip image horizontally", scope: "file", keywords: ["picture", "mirror"], enabled: app.pickedRow?.list === "image", run: () => keptRequest("image_flip", { image_id: app.pickedRow!.id, axis: "u" }) },
+    { label: "Flip image vertically", scope: "file", keywords: ["picture", "mirror"], enabled: app.pickedRow?.list === "image", run: () => keptRequest("image_flip", { image_id: app.pickedRow!.id, axis: "v" }) },
+    { label: "Sketch on image (trace it)", scope: "file", keywords: ["picture", "trace"], enabled: app.pickedRow?.list === "image", run: () => startSketchOnImage(app.pickedRow!.id) },
     { label: "Add datum plane on the selected face", scope: "file", keywords: ["helper plane", "construction", "mirror"], enabled: app.currentSels.length === 1 && app.currentSels[0].kind === "face", run: () => addDatum({ face: app.currentSels[0].id }) },
     { label: "Add datum plane midway between two selected faces", scope: "file", keywords: ["helper plane", "construction", "mirror", "middle"], enabled: app.currentSels.length === 2 && app.currentSels.every((s) => s.kind === "face"), run: () => addDatum({ midplane: app.currentSels.map((s) => s.id) }) },
     { label: "Export STEP file", scope: "file", enabled: true, run: () => exportAs("export_step", "step") },
@@ -1083,6 +1160,8 @@ function keptRequest(kind: string, args: Record<string, unknown>) {
 }
 const keptSketches = new KeptSketches({
   core,
+  detach: (id) => keptRequest("sketch_detach", { sketch_id: id }),
+  imageName: (id) => imagePlanes.entry(id)?.name,
   scene: viewport.scene,
   list: $("keptsketches"),
   count: $("keptsketchcount"),
@@ -1120,6 +1199,9 @@ function pickRow(row: RowRef | null) {
   app.pickedRow = row;
   keptSketches.setPicked(row?.list === "sketch" ? row.id : null);
   datumPlanes.setPicked(row?.list === "datum" ? row.id : null);
+  imagePlanes.setPicked(row?.list === "image" ? row.id : null);
+  if (row?.list !== "image") imageScale.cancel();
+  imageCard.show(row?.list === "image" ? row.id : null);
   if (row && app.currentSels.length) {
     viewport.selectItems([]);
     setSelection([]);
@@ -1140,7 +1222,7 @@ window.addEventListener("keydown", (e) => {
   } else {
     const id = action.row.id;
     pickRow(null);
-    void (action.row.list === "sketch" ? keptRequest("sketch_delete", { sketch_id: id }) : keptRequest("datum_delete", { datum_id: id }));
+    void (action.row.list === "sketch" ? keptRequest("sketch_delete", { sketch_id: id }) : action.row.list === "image" ? keptRequest("image_delete", { image_id: id }) : keptRequest("datum_delete", { datum_id: id }));
   }
 });
 function showError(e: unknown) {
@@ -1162,6 +1244,86 @@ $("surfacehead").addEventListener("click", () => {
 /** Add a datum plane from a request the core understands as a sketch plane (or a midplane of two faces). */
 function addDatum(args: Record<string, unknown>) {
   keptRequest("datum_add", args);
+}
+// Images placed on a plane (imageplanes.ts): their list and drawing, the two-point Scale image, and Move/Rotate for a picture (imagemove.ts).
+const imagePlanes = new ImagePlanes({
+  core,
+  scene: viewport.scene,
+  list: $("imagelist"),
+  count: $("imagecount"),
+  pick: (id) => pickRow({ list: "image", id }),
+  remove: (id) => keptRequest("image_delete", { image_id: id }),
+  rename: (id, name) => keptRequest("image_rename", { image_id: id, name }),
+  duplicate: (id) => keptRequest("image_duplicate", { image_id: id }),
+  setLocked: (id, locked) => keptRequest("image_lock", { image_id: id, locked }),
+  setOpacity: (id, opacity) => keptRequest("image_opacity", { image_id: id, opacity }),
+});
+// What to do with the picked picture is in the Image card of the parameters panel (imagecard.ts), not in its right-click menu.
+const imageCard = new ImageCard($("imagecard"), {
+  planes: imagePlanes,
+  edit: (kind, args) => keptRequest(kind, args),
+  pickPlane: () => toolPanel.host.pickPlane?.() ?? Promise.resolve(null),
+  selectedFace: () => (app.currentSels.length === 1 && app.currentSels[0].kind === "face" ? app.currentSels[0].id : null),
+  previewOpacity: (id, value) => imagePlanes.previewOpacity(id, value),
+  scale: (id) => imageScale.start(id),
+  sketchOn: (id) => startSketchOnImage(id),
+});
+reference.pictures = { points: () => imagePlanes.snapPoints(), under: (ray) => imagePlanes.pointUnder(ray) }; // a point pick snaps to a picture, or lands anywhere on it
+onImages = (list) => {
+  imagePlanes.setList(list);
+  imageCard.refresh();
+};
+const imageScale = new ImageScaleMode({ viewport, planes: imagePlanes, card: imageCard, core, status, committed: (mesh) => setCommitted(mesh, false, app.currentSels) });
+const imageMove = new ImageMove({
+  core,
+  planes: imagePlanes,
+  status,
+  openForm: (tool, surface) => toolPanel.openForm(tool, {}, surface),
+  nextPreview: () => ++formPreviewSeq,
+  stillCurrent: (seq) => toolPanel.isOpen && seq === formPreviewSeq,
+  showHandles: (handles) => viewport.manipulator.setHandles(moveHandlesAt(handles, toolPanel.basePosition())),
+  committed: (mesh) => setCommitted(mesh, false),
+  pickCopy: (id) => pickRow({ list: "image", id }),
+  record: (tool, event) => usage.record(tool, event),
+});
+$("importimage").addEventListener("click", () => importImageHere());
+$("imagehead").addEventListener("click", () => {
+  const head = $("imagehead");
+  head.setAttribute("aria-expanded", String(head.getAttribute("aria-expanded") !== "true"));
+});
+/** Pick a picture file and place it on a plane (`{plane, offset}` or `{face}`, as for a datum plane); it starts 100 mm wide until Scale image sets its size. */
+async function importImage(placement: Record<string, unknown>) {
+  const file = await chooseImage($("imagefile") as HTMLInputElement);
+  if (!file) return;
+  status.classList.remove("error");
+  status.textContent = `Importing ${file.name}...`;
+  try {
+    const mesh = await addImage(core, file, placement);
+    setCommitted(mesh, false, app.currentSels);
+    const id = (mesh.header as { imageId?: number }).imageId;
+    if (id !== undefined) pickRow({ list: "image", id });
+    status.textContent = "Image added 100 mm wide: use the Image panel to place it on a plane or Scale image to set its real size";
+  } catch (e) {
+    showError(e);
+  }
+}
+/** Import onto the selected face when exactly one face is selected, otherwise onto the XY plane. */
+function importImageHere() {
+  const face = app.currentSels.length === 1 && app.currentSels[0].kind === "face" ? app.currentSels[0].id : null;
+  void importImage(face === null ? { plane: "XY" } : { face });
+}
+/** Open a sketch on a picture's plane so it can be traced. */
+function startSketchOnImage(id: number) {
+  const entry = imagePlanes.entry(id);
+  if (!entry) return;
+  if (sketch.active) {
+    status.textContent = "Finish or discard the open sketch first";
+    status.classList.add("error");
+    return;
+  }
+  pickRow(null); // the sketch panel replaces the Image card while sketching
+  sketch.start(entry.plane);
+  sketch.attachImage = id; // the kept sketch stays attached to the picture (it follows it; right-click the sketch's row to detach)
 }
 viewport.profileTargets = () => (sketch.active ? [] : keptSketches.fillTargets());
 viewport.onProfileClick = (id, region, additive) => void pickProfile(id, region, additive);
@@ -1286,6 +1448,7 @@ function slideNow() {
 }
 
 async function runPreview(tool: ToolInfo, values: Record<string, ParamValue>, editBody?: number) {
+  if (imageMove.id !== null) return imageMove.preview(values);
   if (sketchMove !== null) return runSketchMovePreview(values);
   const seq = ++formPreviewSeq;
   const t0 = performance.now();
@@ -1360,14 +1523,14 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
   },
   tools: () => listedTools(),
   gizmoCenter: () => viewport.manipulator.items.find((i) => i.info.param === "dx")?.info.anchor ?? null,
-  applyToAvailable: () => applyToVisible(app.currentSels, movableSketch() !== null, bodyList.order.length),
-  scaleAvailable: () => !app.currentSels.some((s) => s.kind === "edge") && movableSketch() === null,
+  applyToAvailable: () => applyToVisible(app.currentSels, movableObject(), bodyList.order.length),
+  scaleAvailable: () => !app.currentSels.some((s) => s.kind === "edge") && !movableObject(),
   cardHeader: (tool) => holeEditor.header(tool),
   cardForm: (tool, values, changed) => holeEditor.form(tool, values, changed),
   startOwn: (tool) => (tool.id === HOLE_EDITOR_ID || tool.id === BOSS_EDITOR_ID || modeGroupOf(tool.id)?.id === tool.id ? (armTool(tool, "drawer"), true) : false),
   modeHeader: (tool) => modeHeader(tool, tools, chooseMode),
   waitFor: (tool) => waitWithPanel(tool),
-  usable: (tool) => (acceptsSelection(tool, expand(tool, app.currentSels)) || acceptsWithRail(tool, expand(tool, app.currentSels), app.chosenSketch) || (tool.id === "move_body" && movableSketch() !== null)) && (app.refined === null || refinedHas(tool.id)),
+  usable: (tool) => (acceptsSelection(tool, expand(tool, app.currentSels)) || acceptsWithRail(tool, expand(tool, app.currentSels), app.chosenSketch) || (tool.id === "move_body" && movableObject())) && (app.refined === null || refinedHas(tool.id)),
   preview(tool, values, editBody) {
     // One preview in flight at a time, the newest request waiting behind it (latest wins): the core answers in order, so
     // sending every pointer move would show nothing until the pointer rests while the replies queue up.
@@ -1376,6 +1539,7 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
     return Promise.resolve();
   },
   async commit(tool, values, editBody) {
+    if (imageMove.id !== null) return imageMove.commit(tool, values);
     if (sketchMove !== null) {
       const id = sketchMove;
       sketchMove = null;
@@ -1542,6 +1706,7 @@ const toolPanel = new ToolPanel($("toollist"), $("toolform"), {
     await settleOpenArray();
   },
   cancel() {
+    imageMove.cancel();
     if (sketchMove !== null) {
       keptSketches.previewPlane(sketchMove, null);
       sketchMove = null;

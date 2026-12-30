@@ -2,7 +2,9 @@
 import type { CoreClient, MeshData } from "./client.ts";
 import { perf } from "./devtiming.ts";
 import type { DatumPlane, MirrorMode } from "./datumcorners.ts";
+import type { ImageEntry } from "./imagemath.ts";
 import type { Dimension, DimensionOverlay } from "./dimensions.ts";
+import type { PinnedEntry } from "./pinneddimview.ts";
 import type { Sel, Viewport } from "./viewport.ts";
 import { showImportNotice } from "./alpha.ts";
 import { app, bodyView } from "./appstate.ts";
@@ -24,8 +26,11 @@ export interface ModelViewDeps {
   readonly loadedSample: string;
   onSketches(list: { id: number; name: string; rev: number }[]): void;
   onDatums(list: DatumPlane[], mirror: MirrorMode | null): void;
+  onImages(list: ImageEntry[]): void;
   setChosenSketch(id: number | null): void;
   setSelection(sels: Sel[]): void;
+  /** Called with every mesh shown (a preview too): the pinned dimensions on it. */
+  onPinned(pinned: PinnedEntry[]): void;
   /** Called whenever the undo state or the open sketch may have changed. */
   onHistoryChange(): void;
 }
@@ -55,10 +60,12 @@ export function createModelView(d: ModelViewDeps) {
     viewport.setGhosted(bodyView.ghost);
     viewport.subtractGhost.set(mesh.header.preview ? (mesh.ghost ?? null) : null); // the red subtract volume only during a preview
     if (mesh.header.preview && mesh.header.notice) status.textContent = mesh.header.notice; // a preview that changes nothing says why
+    d.onPinned(mesh.header.pinned ?? []);
     if (!mesh.header.preview) {
       d.bodyList.setBodies(bodiesOf(mesh), bodyView.hidden, bodyView.ghost, bodyView.focus?.body ?? null);
       d.onSketches(mesh.header.sketches ?? []);
       d.onDatums(mesh.header.datums ?? [], mesh.header.mirror ?? null);
+      d.onImages(mesh.header.images ?? []);
     }
     app.modelHistory = { undo: !!mesh.header.canUndo, redo: !!mesh.header.canRedo };
     app.modelState = typeof mesh.header.state === "string" ? mesh.header.state : null;
@@ -90,7 +97,7 @@ export function createModelView(d: ModelViewDeps) {
     status.classList.remove("error");
     const warnings: string[] = mesh.header.warnings ?? [];
     if (mesh.header.solids !== undefined) showImportNotice(core, mesh.header.solids, warnings, (mesh.header.timings?.importMs ?? 0) + (mesh.header.timings?.meshMs ?? 0));
-    status.textContent = `${mesh.header.name ?? d.loadedSample}: ${mesh.faces.length} faces` + (DEV ? `, ${mesh.indices.length / 3} triangles` : "") + (warnings.length ? ` | Warning: ${warnings.join("; ")}` : "");
+    status.textContent = `${mesh.header.name ?? d.loadedSample}: ${mesh.faces.length} faces` + (DEV ? `, ${mesh.indices.length / 3} triangles` : "") + (warnings.length ? ` | Warning: ${warnings.join("; ")}` : "") + (mesh.header.pinned_note ? ` | ${mesh.header.pinned_note}` : "");
   }
 
   return { show, syncHistoryButtons, setCommitted };

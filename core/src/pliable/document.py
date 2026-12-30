@@ -37,14 +37,19 @@ class Document:
         self._sketch_next = 1  # next sketch id; ids are never reused
         self._datums: list[list[dict]] = [[]]  # datum planes per state: {id, name, plane}; never mutated in place
         self._datum_next = 1  # next datum id; ids are never reused
+        self._images: list[list[dict]] = [[]]  # pictures on planes per state (see images.py); never mutated in place
+        self._image_next = 1  # next image id; ids are never reused
+        self.image_blobs: dict[str, bytes] = {}  # content hash -> file bytes of every picture this session has held, so undo can bring one back
         self._mirrors: list[dict | None] = [None]  # mirror mode per state: {name, plane} while on, else None
+        self._pinned: list[list[dict]] = [[]]  # pinned dimensions per state (see pinneddims.py); never mutated in place
+        self._pinned_next = 1  # next pinned dimension id; ids are never reused
         self._next_id = 1
         self._index = 0
         self._serial = next(_DOCUMENTS)
         self.other_objects: dict = {}  # object types of a project file this release does not know, kept for saving again
 
     @classmethod
-    def from_states(cls, shapes: list[TopoDS_Shape], ids: list[int], index: int, name: str, bodies: list[BodyState] | None = None, sketches: list[list[dict]] | None = None, sketch_next: int | None = None, other: dict | None = None, datums: list[list[dict]] | None = None, datum_next: int | None = None, mirrors: list | None = None) -> "Document":
+    def from_states(cls, shapes: list[TopoDS_Shape], ids: list[int], index: int, name: str, bodies: list[BodyState] | None = None, sketches: list[list[dict]] | None = None, sketch_next: int | None = None, other: dict | None = None, datums: list[list[dict]] | None = None, datum_next: int | None = None, mirrors: list | None = None, images: list[list[dict]] | None = None, image_next: int | None = None, image_blobs: dict | None = None, pinned: list[list[dict]] | None = None, pinned_next: int | None = None) -> "Document":
         """Rebuild a document from autosaved states (oldest first)."""
         document = cls(shapes[0], name)
         document.other_objects = copy.deepcopy(other or {})
@@ -65,8 +70,18 @@ class Document:
         else:
             document._datums = [[] for _ in shapes]
         document._mirrors = list(mirrors) if mirrors is not None and len(mirrors) == len(shapes) else [None for _ in shapes]
+        document._pinned = copy.deepcopy(pinned) if pinned is not None and len(pinned) == len(shapes) else [[] for _ in shapes]
+        used = max((e["id"] for state in document._pinned for e in state), default=0)
+        document._pinned_next = max(int(pinned_next or 1), used + 1)
         used = max((e["id"] for state in document._datums for e in state), default=0)
         document._datum_next = max(int(datum_next or 1), used + 1)
+        if images is not None and len(images) == len(shapes):
+            document._images = copy.deepcopy(images)
+        else:
+            document._images = [[] for _ in shapes]
+        used = max((e["id"] for state in document._images for e in state), default=0)
+        document._image_next = max(int(image_next or 1), used + 1)
+        document.image_blobs = dict(image_blobs or {})
         return document
 
     @property
@@ -99,7 +114,7 @@ class Document:
         return copy.deepcopy(self._sketches[self._index])
 
     def sketch_list(self) -> list[dict]:
-        return [{"id": e["id"], "name": e["name"], "rev": e["rev"]} for e in self._sketches[self._index]]
+        return [{"id": e["id"], "name": e["name"], "rev": e["rev"], **({"attached_image": e["attached_image"]} if "attached_image" in e else {})} for e in self._sketches[self._index]]
 
     @property
     def datum_next(self) -> int:
@@ -118,10 +133,40 @@ class Document:
         """Turn mirror mode on (for a plane) or off as an undoable step; the shape is unchanged."""
         return self._push(self.current.shape, self.current.bodies, None, None, mirror, True)
 
+    def pinned_list(self) -> list[dict]:
+        """The pinned dimensions of the current state (copies)."""
+        return copy.deepcopy(self._pinned[self._index])
+
+    def new_pin_id(self) -> int:
+        n = self._pinned_next
+        self._pinned_next += 1
+        return n
+
+    def set_pinned(self, pinned: list[dict]) -> Topology:
+        """Record a new state with the same shape and bodies and a changed list of pinned dimensions."""
+        return self._push(self.current.shape, self.current.bodies, pinned_dims=pinned)
+
     def new_datum_id(self) -> int:
         n = self._datum_next
         self._datum_next += 1
         return n
+
+    @property
+    def image_next(self) -> int:
+        return self._image_next
+
+    def image_list(self) -> list[dict]:
+        """The pictures of the current state (copies)."""
+        return copy.deepcopy(self._images[self._index])
+
+    def new_image_id(self) -> int:
+        n = self._image_next
+        self._image_next += 1
+        return n
+
+    def set_images(self, images: list[dict], sketches: list[dict] | None = None) -> Topology:
+        """Record a new state with the same shape and bodies and a changed picture list (and the sketch list too when sketches attached to a picture went along)."""
+        return self._push(self.current.shape, self.current.bodies, sketches, None, None, False, images)
 
     def set_datums(self, datums: list[dict]) -> Topology:
         """Record a new state with the same shape, bodies and sketches and a changed datum plane list."""
@@ -145,7 +190,7 @@ class Document:
     def project_of(self, state_id: int) -> Project:
         """One state as a project (shape, bodies, sketches); the snapshot is safe to pack on another thread."""
         i = self._ids.index(state_id)
-        return Project(self._history[i].shape, self._history[i].bodies, self.name, copy.deepcopy(self._sketches[i]), self._sketch_next, copy.deepcopy(self._datums[i]), self._datum_next, copy.deepcopy(self._mirrors[i]), copy.deepcopy(self.other_objects))
+        return Project(self._history[i].shape, self._history[i].bodies, self.name, copy.deepcopy(self._sketches[i]), self._sketch_next, copy.deepcopy(self._datums[i]), self._datum_next, copy.deepcopy(self._mirrors[i]), copy.deepcopy(self.other_objects), copy.deepcopy(self._images[i]), self._image_next, {e["blob"]: self.image_blobs[e["blob"]] for e in self._images[i]}, copy.deepcopy(self._pinned[i]), self._pinned_next)
 
     def to_project(self) -> Project:
         return self.project_of(self._ids[self._index])
@@ -160,7 +205,12 @@ class Document:
         document.other_objects = copy.deepcopy(project.other)
         document._datums = [copy.deepcopy(project.datums)]
         document._mirrors = [copy.deepcopy(project.mirror)]
+        document._pinned = [copy.deepcopy(project.pinned)]
+        document._pinned_next = max(project.pinned_next, max((e["id"] for e in project.pinned), default=0) + 1)
         document._datum_next = max(project.datum_next, max((e["id"] for e in project.datums), default=0) + 1)
+        document._images = [copy.deepcopy(project.images)]
+        document._image_next = max(project.image_next, max((e["id"] for e in project.images), default=0) + 1)
+        document.image_blobs = dict(project.image_blobs)
         return document
 
     def _bodies_for(self, shape: TopoDS_Shape, kind: str, ordered: bool, names, change: dict | None) -> BodyState:
@@ -174,10 +224,10 @@ class Document:
         """A topology for a result that is not committed; its bodies are matched like a commit's, nothing is recorded."""
         return Topology(shape, self._bodies_for(shape, kind, ordered, names, change))
 
-    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None) -> Topology:
+    def commit(self, shape: TopoDS_Shape, kind: str = body_ids.DEFAULT_KIND, ordered: bool = False, names: list | None = None, change: dict | None = None, sketches: list[dict] | None = None, pinned: list[dict] | None = None) -> Topology:
         """Add a state for `shape`; the bodies of the current state are carried over to it (see bodies.py).
-        The kept sketches are carried over too unless `sketches` gives the new list."""
-        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches)
+        The kept sketches are carried over too unless `sketches` gives the new list, and the pinned dimensions unless `pinned` does."""
+        return self._push(shape, self._bodies_for(shape, kind, ordered, names, change), sketches, pinned_dims=pinned)
 
     def set_sketches(self, sketches: list[dict]) -> Topology:
         """Record a new state with the same shape and bodies and a changed sketch list."""
@@ -234,8 +284,13 @@ class Document:
         bodies = BodyState(state.bodies + (body_ids.Body(state.next_id, name, material=state.bodies[index].material),), state.next_id + 1, state.counts)
         return self._push(_compound(solids + [twin]), bodies), state.next_id
 
-    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False) -> Topology:
+    def _push(self, shape: TopoDS_Shape, bodies: BodyState, sketches: list[dict] | None = None, datums: list[dict] | None = None, mirror: dict | None = None, set_mirror: bool = False, images: list[dict] | None = None, pinned_dims: list[dict] | None = None) -> Topology:
+        del self._pinned[self._index + 1 :]
+        self._pinned.append(self._pinned[self._index] if pinned_dims is None else copy.deepcopy(pinned_dims))
         kept = self._sketches[self._index] if sketches is None else copy.deepcopy(sketches)
+        kept_images = self._images[self._index] if images is None else copy.deepcopy(images)
+        del self._images[self._index + 1 :]
+        self._images.append(kept_images)
         kept_datums = self._datums[self._index] if datums is None else copy.deepcopy(datums)
         del self._datums[self._index + 1 :]
         self._datums.append(kept_datums)
@@ -255,7 +310,9 @@ class Document:
             del self._ids[:excess]
             del self._sketches[:excess]
             del self._datums[:excess]
+            del self._images[:excess]
             del self._mirrors[:excess]
+            del self._pinned[:excess]
             self._index -= excess
         return self.current
 
@@ -265,7 +322,7 @@ class Document:
         if self._index < 2:
             return False
         at = self._index - 1
-        for items in (self._history, self._ids, self._sketches, self._datums, self._mirrors):
+        for items in (self._history, self._ids, self._sketches, self._datums, self._mirrors, self._images, self._pinned):
             del items[at]
         self._index -= 1
         return True
